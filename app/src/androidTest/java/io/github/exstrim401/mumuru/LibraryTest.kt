@@ -1,0 +1,447 @@
+package io.github.exstrim401.mumuru
+
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.assertIsNotDisplayed
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.hasSetTextAction
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.cancelAndJoin
+import androidx.room.Room
+import androidx.activity.compose.setContent
+import androidx.compose.material3.MaterialTheme
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.sqlite.db.SupportSQLiteOpenHelper
+import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+
+class LibraryTest {
+    @get:Rule val compose = createAndroidComposeRule<MainActivity>()
+
+    @Test fun clearingPatreonSessionRequiresConfirmation() {
+        val context = compose.activity
+        compose.runOnUiThread {
+            context.setContent { MaterialTheme { PatreonSessionSetting() } }
+        }
+        compose.onNodeWithText(context.getString(R.string.patreon_clear)).performClick()
+        val details = context.getString(R.string.patreon_clear_details)
+        compose.onNodeWithText(details).assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.cancel)).performClick()
+        compose.onNodeWithText(details).assertDoesNotExist()
+    }
+
+    @Test fun queueOrderSelectionAndRemovalWithoutAudio() {
+        val context = compose.activity
+        val entries = listOf("First", "Second").map {
+            Entry(Episode(it, "channel", it, "Author", "", 0, byteArrayOf()),
+                false, 0, null, null, null, null, 10_000L, 0)
+        }
+        val queue = PlaybackQueue(entries.map { it.episode.id }) {}
+        var selected: String? = null
+        compose.runOnUiThread {
+            context.setContent {
+                MaterialTheme { QueueSheet(queue, entries, true, { selected = it.episode.id }) {} }
+            }
+        }
+        fun buttons(id: Int) = compose.onAllNodesWithContentDescription(context.getString(id))
+        buttons(R.string.queue_down)[0].performClick()
+        compose.runOnIdle { assertEquals(listOf("Second", "First"), queue.ids.value) }
+        buttons(R.string.play)[0].performClick()
+        compose.runOnIdle { assertEquals("Second", selected) }
+        buttons(R.string.queue_remove)[1].performClick()
+        compose.runOnIdle { assertEquals(listOf("Second"), queue.ids.value) }
+        compose.onNodeWithText(context.getString(R.string.queue_clear)).performClick()
+        compose.onNodeWithText(context.getString(R.string.queue_empty)).assertIsDisplayed()
+    }
+
+    @Test fun sleepTimerPresetCustomAndCancel() {
+        val context = compose.activity
+        val timer = SleepTimer { 0L }
+        compose.runOnUiThread { context.setContent {
+            MaterialTheme {
+                val visible = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+                SleepTimerButton(timer) { visible.value = true }
+                if (visible.value) SleepTimerDialog(timer) { visible.value = false }
+            }
+        } }
+        fun open() = compose.onNodeWithContentDescription(context.getString(R.string.sleep_timer)).performClick()
+        open()
+        compose.onNodeWithText(context.getString(R.string.sleep_minutes, 15)).performScrollTo().performClick()
+        compose.onNodeWithText("15:00").assertIsDisplayed()
+        open()
+        compose.onNode(hasSetTextAction()).performScrollTo().performTextInput("7")
+        compose.onNodeWithText(context.getString(R.string.sleep_start)).performClick()
+        compose.onNodeWithText("07:00").assertIsDisplayed()
+        open()
+        compose.onNodeWithText(context.getString(R.string.sleep_stop)).performScrollTo().performClick()
+        compose.runOnIdle { assertNull(timer.deadline.value) }
+    }
+
+    @Test fun sleepTimerFiresWithoutAudio() = runBlocking {
+        val alarms = compose.activity.getSystemService(android.app.AlarmManager::class.java)
+        var offset = -59_500L
+        val timer = SleepTimer { android.os.SystemClock.elapsedRealtime() + offset }
+        timer.start(1)
+        offset = 0
+        val fired = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val monitor = launch(kotlinx.coroutines.Dispatchers.Main) {
+            timer.monitor(alarms) { fired.complete(Unit) }
+        }
+        try {
+            kotlinx.coroutines.withTimeout(5000) { fired.await() }
+            assertNull(timer.deadline.value)
+        } finally {
+            monitor.cancelAndJoin()
+        }
+    }
+
+    @Test fun podcastLinkPrefillsVisibleAddressAndWaitsForConfirmation() {
+        val activity = compose.activity
+        fun open(path: String) {
+            val link = android.content.Intent(android.content.Intent.ACTION_VIEW,
+                android.net.Uri.parse("podcast://example.invalid/$path?sig=a+b%3D"))
+                .addCategory(android.content.Intent.CATEGORY_BROWSABLE)
+                .setPackage(activity.packageName)
+            assertEquals(MainActivity::class.java.name, link.resolveActivity(activity.packageManager)?.className)
+            compose.runOnUiThread { activity.startActivity(link) }
+            val expected = "https://example.invalid/$path?sig=a+b%3D"
+            compose.waitUntil(5000) {
+                compose.onAllNodes(hasText(expected)).fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithText(expected).assertIsDisplayed()
+        }
+        open("first")
+        open("second")
+        compose.onNodeWithText(activity.getString(R.string.cancel)).performClick()
+        compose.onNodeWithText("https://example.invalid/second?sig=a+b%3D").assertDoesNotExist()
+    }
+
+    @Test fun systemMediaSessionOpensMumuru() {
+        val activity = compose.activity
+        val previous = runBlocking { Library.get(activity).dao().lastPlayedEntry() }
+        val token = androidx.media3.session.SessionToken(activity,
+            android.content.ComponentName(activity, PlaybackService::class.java))
+        val future = compose.runOnUiThread {
+            androidx.media3.session.MediaController.Builder(activity, token).buildAsync()
+        }
+        try {
+            val controller = future.get(10, java.util.concurrent.TimeUnit.SECONDS)
+            val action = compose.runOnUiThread {
+                val action = requireNotNull(controller.sessionActivity)
+                assertTrue(action.isActivity)
+                assertEquals(activity.packageName, action.creatorPackage)
+                assertTrue(action.isImmutable)
+                action
+            }
+            if (previous != null) {
+                compose.waitUntil(5000) {
+                    compose.runOnUiThread { controller.currentMediaItem?.mediaId == previous.episode.id }
+                }
+                compose.onNodeWithTag("mini-player").assertIsDisplayed()
+                fun assertIdle() = compose.runOnUiThread {
+                    assertFalse(controller.playWhenReady)
+                    assertEquals(androidx.media3.common.Player.STATE_IDLE, controller.playbackState)
+                    assertEquals(previous.position, controller.currentPosition)
+                }
+                assertIdle()
+                action.send()
+                val heading = activity.getString(R.string.now_playing)
+                compose.waitUntil(5000) {
+                    compose.onAllNodes(hasText(heading)).fetchSemanticsNodes().isNotEmpty()
+                }
+                compose.onNodeWithText(heading).assertIsDisplayed()
+                assertIdle()
+            }
+        } finally {
+            compose.runOnUiThread { androidx.media3.session.MediaController.releaseFuture(future) }
+        }
+    }
+
+    @Test fun combineAndExcludeTags() {
+        val context = compose.activity
+        var result = TagFilter()
+        compose.runOnUiThread {
+            context.setContent {
+                TagPicker(TagFilter(), mapOf("night" to "Night", "rain" to "Rain"),
+                    mapOf("night" to 5, "rain" to 4), false, false, {}, { result = it })
+            }
+        }
+        compose.onNodeWithText(context.getString(R.string.any_tag)).performClick()
+        compose.onNodeWithContentDescription(context.getString(R.string.include_tag, "Night")).performScrollTo().performClick()
+        compose.onNodeWithContentDescription(context.getString(R.string.exclude_tag, "Rain")).performScrollTo().performClick()
+        compose.onNodeWithText(context.getString(R.string.apply_filters)).performClick()
+        compose.runOnIdle {
+            assertEquals(TagFilter(setOf("night"), setOf("rain"), true), result)
+        }
+    }
+
+    @Test fun settingsShowSeparateCacheUsage() {
+        val context = compose.activity
+        compose.onNodeWithContentDescription(context.getString(R.string.settings)).performClick()
+        compose.onNodeWithText(context.getString(R.string.stream_cache)).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.clear_cache)).performScrollTo().assertIsDisplayed()
+    }
+
+    @Test fun chooseRefreshIntervalAndDisableAgain() {
+        val context = compose.activity
+        val hours = androidx.compose.runtime.mutableIntStateOf(0)
+        compose.runOnUiThread {
+            context.setContent { SyncIntervalSetting(hours.intValue) { hours.intValue = it } }
+        }
+        val label = context.getString(R.string.background_sync)
+        compose.onNodeWithText(label).performClick()
+        compose.onNodeWithText(context.resources.getQuantityString(R.plurals.sync_hours, 6, 6)).performClick()
+        compose.runOnIdle { assertEquals(6, hours.intValue) }
+        compose.onNodeWithText(label).performClick()
+        compose.onNodeWithText(context.getString(R.string.sync_off)).performClick()
+        compose.runOnIdle { assertEquals(0, hours.intValue) }
+    }
+
+    @Test fun unsubscribeNeedsConfirmation() {
+        val context = compose.activity
+        var removed = false
+        val fixture = Subscription("demo", "Sample", byteArrayOf())
+        compose.runOnUiThread {
+            context.setContent { SubscriptionRow(fixture, false, {}, {}, { removed = true }) }
+        }
+        compose.onNodeWithContentDescription(context.getString(R.string.manage_feed, fixture.title)).performClick()
+        compose.onNodeWithText(context.getString(R.string.unsubscribe)).performClick()
+        compose.onNodeWithText(context.getString(R.string.unsubscribe_info)).assertIsDisplayed()
+        compose.runOnIdle { assertFalse(removed) }
+        compose.onNodeWithText(context.getString(R.string.unsubscribe)).performClick()
+        compose.runOnIdle { assertTrue(removed) }
+    }
+
+    @Test fun artworkUpgradeKeepsExistingRecords() {
+        val config = SupportSQLiteOpenHelper.Configuration.builder(compose.activity)
+            .callback(object : SupportSQLiteOpenHelper.Callback(1) {
+                override fun onCreate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                    db.execSQL("CREATE TABLE Subscription(id TEXT PRIMARY KEY, address BLOB)")
+                    db.execSQL("CREATE TABLE Episode(id TEXT PRIMARY KEY, source TEXT, audio BLOB)")
+                    db.execSQL("INSERT INTO Subscription VALUES ('feed', X'01')")
+                    db.execSQL("INSERT INTO Episode VALUES ('item', 'feed', X'02')")
+                }
+                override fun onUpgrade(db: androidx.sqlite.db.SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+            }).build()
+        FrameworkSQLiteOpenHelperFactory().create(config).use { helper ->
+            val db = helper.writableDatabase
+            Library.addArtwork.migrate(db)
+            db.query("""SELECT count(*) FROM Episode e JOIN Subscription s ON e.source = s.id
+                WHERE s.refreshed IS NULL AND s.artwork IS NULL AND e.artwork IS NULL
+                AND e.audio = X'02' AND s.address = X'01'""").use {
+                assertTrue(it.moveToFirst())
+                assertEquals(1, it.getInt(0))
+            }
+        }
+    }
+
+    @Test fun navigation() {
+        fun tap(id: Int) = compose.onNodeWithText(compose.activity.getString(id)).performClick()
+        compose.onNodeWithContentDescription(compose.activity.getString(R.string.history)).performClick()
+        compose.onNodeWithContentDescription(compose.activity.getString(R.string.back)).performClick()
+        tap(R.string.favorites)
+        tap(R.string.downloads)
+        tap(R.string.subscriptions)
+        val add = compose.activity.getString(R.string.add)
+        compose.onNode(hasText(add) or hasContentDescription(add)).performClick()
+        tap(R.string.cancel)
+        tap(R.string.feed)
+    }
+
+    @Test fun historyAndFavoritesSurviveReplays() {
+        val db = Room.inMemoryDatabaseBuilder(compose.activity, Library::class.java).build()
+        try {
+            val dao = db.dao()
+            val ep = Episode("id", "source", "title", "author", "", 0, byteArrayOf(), rssDuration = 123000)
+            dao.save(listOf(ep))
+            dao.initialize(listOf(Listening("id", position = 3000, local = "content://fixture")))
+            assertNull(runBlocking { dao.lastPlayedEntry() })
+            fun current() = requireNotNull(runBlocking { dao.entry("id") })
+            assertFalse(current().unplayed)
+            assertEquals(123000L, current().duration)
+            runBlocking { dao.toggle("id", 10) }
+            dao.started("id", 20, 123456)
+            dao.checkpoint("id", 25000)
+            dao.started("id", 30, null)
+            assertEquals(0, current().completedCount)
+            assertEquals(25000L, current().position)
+            assertEquals(25000L, runBlocking { dao.lastPlayedEntry() }?.position)
+            dao.completed("id", 40, null)
+            assertEquals(0L, current().position)
+            assertEquals(1, current().completedCount)
+            assertEquals(0L, runBlocking { dao.lastPlayedEntry() }?.position)
+            dao.started("id", 50, null)
+            dao.checkpoint("id", 5000)
+            assertEquals(1, current().completedCount)
+            dao.completed("id", 60, null)
+            dao.save(listOf(ep.copy(title = "Updated")))
+            val record = current()
+            assertEquals(2, record.completedCount)
+            assertEquals(60L, record.lastPlayed)
+            assertEquals(123456L, record.duration)
+            assertEquals(10L, record.favoriteSince)
+            assertTrue(record.favorite)
+            assertEquals("content://fixture", record.local)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test fun tappingTimeSwitchesBetweenRemainingAndTotal() {
+        val context = compose.activity
+        val total = androidx.compose.runtime.mutableStateOf(false)
+        compose.runOnUiThread {
+            context.setContent { DurationToggle(125000, 35000, total.value) { total.value = !total.value } }
+        }
+        compose.onNodeWithText("−01:30").performClick()
+        compose.onNodeWithText("02:05").performClick()
+        compose.onNodeWithText("−01:30").assertIsDisplayed()
+    }
+
+    @Test fun bitPerfectBadgeKeepsSourceFormatWhenRouteChanges() {
+        val context = compose.activity
+        val matched = androidx.compose.runtime.mutableStateOf(false)
+        val wav = SourceAudio("audio/wav", "audio/raw", android.media.AudioFormat.ENCODING_PCM_16BIT, 96000, 2, -1)
+        compose.runOnUiThread { context.setContent {
+            FormatBadge(wav, AudioDiagnostics.Snapshot(
+                mode = if (matched.value) OutputMode.MATCHED else OutputMode.SYSTEM, encoding = wav.encoding)) {}
+        } }
+        for (active in listOf(false, true, false)) {
+            compose.runOnIdle { matched.value = active }
+            compose.onNodeWithText("WAV", substring = true).assertIsDisplayed()
+            val badge = compose.onNodeWithText("USB Bit-perfect · PCM 16")
+            if (active) badge.assertIsDisplayed() else badge.assertDoesNotExist()
+        }
+    }
+
+    @Test fun coverScrollsAwayWithPlayerControls() {
+        val context = compose.activity
+        val entry = Entry(Episode("demo", "channel", "Sample", "Author", "Description\n".repeat(150),
+            0, byteArrayOf()), false, 0, null, null, null, null, 10_000L, 0)
+        val player = compose.runOnUiThread { ExoPlayer.Builder(context).build() }
+        try {
+            compose.runOnUiThread {
+                context.setContent {
+                    MaterialTheme {
+                        PlayerSheet(player, entry, false, {}, {}, {}, {}, null, {}, {}, restart = {})
+                    }
+                }
+            }
+            val compact = compose.onNodeWithTag("player-compact")
+            compact.assertDoesNotExist()
+            fun cover() = compose.onNodeWithTag("player-cover").fetchSemanticsNode().boundsInRoot
+            val full = cover()
+            compose.onNodeWithTag("player-scroll").performSemanticsAction(SemanticsActions.ScrollBy) {
+                it(0f, full.width / 2)
+            }
+            val halfway = cover()
+            assertEquals(full.width, halfway.width, 1f)
+            assertEquals(full.left, halfway.left, 1f)
+            compose.onNodeWithTag("player-scroll").performSemanticsAction(SemanticsActions.ScrollBy) {
+                it(0f, 100_000f)
+            }
+            compose.onNodeWithTag("player-cover").assertIsNotDisplayed()
+            compact.assertDoesNotExist()
+            compose.onNodeWithText(context.getString(R.string.now_playing)).performScrollTo()
+            compact.assertDoesNotExist()
+            assertEquals(full.width, cover().width, 1f)
+            compose.onNodeWithText(context.getString(R.string.now_playing)).assertIsDisplayed()
+        } finally {
+            compose.runOnUiThread { player.release() }
+        }
+    }
+
+    @Test fun shortDescriptionBackgroundReachesBottom() {
+        val context = compose.activity
+        val entry = Entry(Episode("demo", "channel", "Sample", "Author", "Short", 0, byteArrayOf()),
+            false, 0, null, null, null, null, 10_000L, 0)
+        val player = compose.runOnUiThread { ExoPlayer.Builder(context).build() }
+        try {
+            compose.runOnUiThread {
+                context.setContent {
+                    androidx.compose.runtime.CompositionLocalProvider(
+                        androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(1f)
+                    ) {
+                        MaterialTheme {
+                            PlayerSheet(player, entry, false, {}, {}, {}, {}, null, {}, {}, restart = {})
+                        }
+                    }
+                }
+            }
+            val viewport = compose.onNodeWithTag("player-scroll").fetchSemanticsNode().boundsInRoot
+            val backdrop = compose.onNodeWithTag("player-backdrop").fetchSemanticsNode().boundsInRoot
+            val details = compose.onNodeWithTag("player-details").fetchSemanticsNode().boundsInRoot
+            assertTrue(details.bottom < viewport.bottom)
+            assertEquals(details.top, backdrop.bottom, 1f)
+            assertTrue(backdrop.top <= viewport.top)
+        } finally {
+            compose.runOnUiThread { player.release() }
+        }
+    }
+
+    @Test fun playerControlsAreReachableWithoutStartingAudio() {
+        val context = compose.activity
+        val entry = Entry(Episode("demo", "channel", "Sample", "Author", "Description", 0, byteArrayOf()),
+            false, 0, null, null, null, null, 10_000L, 0)
+        var liked = false
+        var downloaded = false
+        val player = compose.runOnUiThread { ExoPlayer.Builder(context).build() }
+        try {
+            compose.runOnUiThread {
+                val wav = SourceAudio("audio/wav", "audio/raw",
+                    android.media.AudioFormat.ENCODING_PCM_16BIT, 96000, 2, -1)
+                context.setContent {
+                    MaterialTheme {
+                        PlayerSheet(player, entry, false, {}, {}, { liked = true },
+                            { downloaded = true }, null, {}, {}, wav, restart = {})
+                    }
+                }
+            }
+            fun control(id: Int) = compose.onNodeWithContentDescription(context.getString(id))
+            val expected = listOf("WAV", context.getString(R.string.source_bits, 16),
+                context.getString(R.string.source_khz, "96"), context.getString(R.string.stereo))
+            compose.onNodeWithText(expected.joinToString(" · ")).performScrollTo().assertIsDisplayed()
+            control(R.string.play).performScrollTo().assertIsDisplayed()
+            control(R.string.favorite).performScrollTo().performClick()
+            control(R.string.download).performScrollTo().performClick()
+            compose.waitForIdle()
+            assertTrue(liked && downloaded)
+        } finally {
+            compose.runOnUiThread { player.release() }
+        }
+    }
+
+    @Test fun refreshPreservesLocalState() {
+        val db = Room.inMemoryDatabaseBuilder(compose.activity, Library::class.java).build()
+        try {
+            val dao = db.dao()
+            val url = "https://example.org/sample.mp3?token=fixture"
+            val episode = Episode("id", "source", "title", "author", "", 0, Addresses.seal(url))
+            dao.save(listOf(episode))
+            dao.initialize(listOf(Listening("id", true, 5200)))
+            dao.save(listOf(episode.copy(title = "changed")))
+            dao.initialize(listOf(Listening("id")))
+            val entry = runBlocking { dao.entries().first().single() }
+            assertEquals(url, Addresses.open(entry.episode.audio))
+            assertEquals("changed", entry.episode.title)
+            assertTrue(entry.favorite)
+            assertEquals(5200L, entry.position)
+        } finally {
+            db.close()
+        }
+    }
+}
