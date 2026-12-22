@@ -92,7 +92,15 @@ internal object AudioDiagnostics {
     fun renderers(context: Context, usb: UsbMixer): DefaultRenderersFactory = object : FlacRenderers(context) {
         override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioOutputPlaybackParams: Boolean): AudioSink {
             mixer = WeakReference(usb)
-            val delegate = AudioTrackAudioOutputProvider.Builder(context).build()
+            val manager = context.getSystemService(AudioManager::class.java)
+            val delegate = AudioTrackAudioOutputProvider.Builder(context)
+                .setAudioTrackBuilderModifier { builder, config ->
+                    // Some vendors expose high-rate wired mixer paths as deep-buffer outputs.
+                    if (config.sampleRate >= 88200 &&
+                        manager.jackRoute(config.audioAttributes.platformAudioAttributes) != null) {
+                        builder.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_POWER_SAVING)
+                    }
+                }.build()
             lateinit var sink: IntegerPcmSink
             val provider = object : AudioOutputProvider by delegate {
                 override fun getAudioOutput(config: AudioOutputProvider.OutputConfig): AudioTrackAudioOutput {
@@ -125,7 +133,9 @@ internal object AudioDiagnostics {
             sink = IntegerPcmSink(fallback, open = open@{ format, sessionId ->
                 val attributes = fallback.audioAttributes
                 val spec = PcmSpec(format.sampleRate, format.pcmEncoding, AudioFormat.CHANNEL_OUT_STEREO)
-                if (!usb.configure(attributes.platformAudioAttributes, spec)) return@open null
+                val wired = manager.jackRoute(attributes.platformAudioAttributes)
+                if (wired != null) usb.clear()
+                else if (!usb.configure(attributes.platformAudioAttributes, spec)) return@open null
                 var accepted = false
                 var failure = OutputMode.TRACK_FAILED
                 try {
@@ -133,7 +143,8 @@ internal object AudioDiagnostics {
                         .setAudioAttributes(attributes).setAudioSessionId(sessionId)
                         .setEnableHighResolutionPcmOutput(true).build())
                     val direct = delegate.getAudioOutput(config)
-                    if (!spec.matches(direct.audioTrack.format.pcmSpec())) {
+                    if (!spec.matches(direct.audioTrack.format.pcmSpec()) ||
+                        (wired != null && manager.jackRoute(attributes.platformAudioAttributes)?.id != wired.id)) {
                         failure = OutputMode.TRACK_MISMATCH
                         direct.release()
                         return@open null
@@ -160,6 +171,7 @@ internal object AudioDiagnostics {
         val encoding: Int? = null
     ) {
         fun badge(): String? {
+            if (mode == OutputMode.WIRED) return format?.let { "AudioTrack · $it" }
             if (mode != OutputMode.MATCHED) return null
             return listOfNotNull("USB Bit-perfect", encoding?.let(::pcm)).joinToString(" · ")
         }
@@ -170,10 +182,15 @@ internal object AudioDiagnostics {
         val output = active?.format?.let { audioFormatLabel(encodingName(it.encoding), it.sampleRate, it.channelCount) }
         val input = source
         val currentMode = mixer.get()?.status(active) ?: OutputMode.SYSTEM
-        val mode = if (input?.codec == "audio/flac" && (input.bits ?: 0) > 16 &&
-            active?.audioFormat == AudioFormat.ENCODING_PCM_16BIT && input.channels == 2 &&
-            currentMode == OutputMode.MATCHED) OutputMode.DECODER_16 else currentMode
-        return Snapshot(output, active?.routedDevice?.productName?.toString(), mode, active?.audioFormat)
+        val route = active?.routedDevice
+        val mode = when {
+            currentMode == OutputMode.SYSTEM && route != null && isJackType(route.type) -> OutputMode.WIRED
+            input?.codec == "audio/flac" && (input.bits ?: 0) > 16 &&
+                active?.audioFormat == AudioFormat.ENCODING_PCM_16BIT && input.channels == 2 &&
+                currentMode == OutputMode.MATCHED -> OutputMode.DECODER_16
+            else -> currentMode
+        }
+        return Snapshot(output, route?.productName?.toString(), mode, active?.audioFormat)
     }
 }
 
@@ -205,11 +222,14 @@ internal fun DiagnosticsDialog(close: () -> Unit) {
                 Field(R.string.route, track.route ?: unknown)
                 Text(stringResource(track.mode.label), style = MaterialTheme.typography.bodyMedium)
                 if (AudioDiagnostics.source?.encoding == AudioFormat.ENCODING_PCM_FLOAT &&
-                    track.encoding == AudioFormat.ENCODING_PCM_32BIT) {
+                    track.encoding == AudioFormat.ENCODING_PCM_32BIT && track.mode == OutputMode.MATCHED) {
                     Text(stringResource(R.string.float_conversion), style = MaterialTheme.typography.bodySmall)
                 }
                 Text(stringResource(R.string.mixer_note), style = MaterialTheme.typography.bodySmall)
-                if (profiles?.isEmpty() == true) Text(stringResource(R.string.no_usb))
+                if (profiles?.isEmpty() == true) {
+                    HorizontalDivider()
+                    Text(stringResource(R.string.no_usb))
+                }
                 profiles?.forEach { usb ->
                     HorizontalDivider()
                     Text(usb.name, style = MaterialTheme.typography.titleMedium)

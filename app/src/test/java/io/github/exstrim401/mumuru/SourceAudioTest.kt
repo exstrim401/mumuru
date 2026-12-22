@@ -1,10 +1,26 @@
 package io.github.exstrim401.mumuru
 
 import android.media.AudioFormat
+import android.media.AudioDeviceInfo
 import org.junit.Assert.*
 import org.junit.Test
 
 class SourceAudioTest {
+    @Test fun jackDoesNotIncludeUsbBluetoothOrSpeakers() {
+        assertTrue(isJackType(AudioDeviceInfo.TYPE_WIRED_HEADPHONES))
+        assertTrue(isJackType(AudioDeviceInfo.TYPE_WIRED_HEADSET))
+        assertFalse(isJackType(AudioDeviceInfo.TYPE_USB_HEADSET))
+        assertFalse(isJackType(AudioDeviceInfo.TYPE_USB_DEVICE))
+        assertFalse(isJackType(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP))
+        assertFalse(isJackType(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER))
+    }
+
+    @Test fun wiredBadgeReportsOnlyTheAppFormat() {
+        val wired = AudioDiagnostics.Snapshot(format = "PCM 24 · 96000 Hz · 2 ch", mode = OutputMode.WIRED)
+        assertEquals("AudioTrack · PCM 24 · 96000 Hz · 2 ch", wired.badge())
+        assertNull(wired.copy(format = null).badge())
+    }
+
     @Test fun usbBadgeAlwaysShowsOutputEncodingWhenMatched() {
         val usb = AudioDiagnostics.Snapshot(mode = OutputMode.MATCHED, encoding = AudioFormat.ENCODING_PCM_16BIT)
         assertEquals("USB Bit-perfect · PCM 16", usb.badge())

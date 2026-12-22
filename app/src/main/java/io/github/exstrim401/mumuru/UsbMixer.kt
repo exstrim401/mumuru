@@ -14,6 +14,18 @@ internal fun AudioDeviceInfo.isUsbOutput() = isSink && when (type) {
     else -> false
 }
 
+internal fun isJackType(type: Int) = type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
+    type == AudioDeviceInfo.TYPE_WIRED_HEADSET
+
+private val mediaAttributes by lazy {
+    AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build()
+}
+
+internal fun AudioManager.jackRoute(attributes: AudioAttributes = mediaAttributes): AudioDeviceInfo? = runCatching {
+    getAudioDevicesForAttributes(attributes).singleOrNull()?.takeIf { it.isSink && isJackType(it.type) }
+}.getOrNull()
+
 internal data class PcmSpec(val rate: Int, val encoding: Int, val mask: Int) {
     fun matches(other: PcmSpec) = rate > 0 && mask != 0 && encoding > 0 && this == other
 }
@@ -36,6 +48,7 @@ internal fun Context.setPerfect(deviceName: String, enabled: Boolean) {
 }
 
 internal enum class OutputMode(val label: Int) {
+    WIRED(R.string.system_mixer),
     SYSTEM(R.string.system_mixer),
     UNSUPPORTED(R.string.mixer_unsupported),
     PROCESSING(R.string.mixer_processing),

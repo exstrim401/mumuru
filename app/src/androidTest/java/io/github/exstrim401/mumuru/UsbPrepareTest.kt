@@ -27,16 +27,38 @@ class UsbPrepareTest {
     @Test fun prepareUnsupportedRateWithoutPerfectMixer() =
         prepare(16, AudioFormat.ENCODING_PCM_16BIT, 44100, false)
 
+    @Test fun wiredPcmFollowsCurrentRouteAutomatically() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val manager = context.getSystemService(AudioManager::class.java)
+        val route = manager.getAudioDevicesForAttributes(
+            androidx.media3.common.AudioAttributes.DEFAULT.platformAudioAttributes).singleOrNull()
+        val jack = route != null && isJackType(route.type)
+        assumeTrue(jack || route?.type == android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)
+        assertEquals(if (jack) route?.id else null, manager.jackRoute()?.id)
+        val expected = if (jack) AudioFormat.ENCODING_PCM_24BIT_PACKED else AudioFormat.ENCODING_PCM_16BIT
+        prepare(24, expected, 96000, localDevice = route?.id)
+        if (jack) {
+            prepare(32, AudioFormat.ENCODING_PCM_32BIT, 44100, localDevice = route?.id)
+            prepare(32, AudioFormat.ENCODING_PCM_32BIT, 192000, localDevice = route?.id)
+        }
+    }
+
     private fun prepare(bits: Int, encoding: Int, rate: Int = 48000, perfect: Boolean = true,
-                        switch: Boolean = false) {
+                        switch: Boolean = false, localDevice: Int? = null) {
         val test = InstrumentationRegistry.getInstrumentation()
         val context = test.targetContext
         val manager = context.getSystemService(AudioManager::class.java)
         val attributes = androidx.media3.common.AudioAttributes.DEFAULT
-        val device = manager.getAudioDevicesForAttributes(attributes.platformAudioAttributes).singleOrNull()
-        assumeTrue(device != null && device.isUsbOutput() && context.prefersPerfect(device.productName.toString()))
+        val route = manager.getAudioDevicesForAttributes(attributes.platformAudioAttributes).singleOrNull()
+        assumeTrue(route != null)
+        val device = requireNotNull(route)
         val spec = PcmSpec(rate, encoding, AudioFormat.CHANNEL_OUT_STEREO)
-        assumeTrue((matchingMode(manager.getSupportedMixerAttributes(requireNotNull(device)), spec) != null) == perfect)
+        if (localDevice != null) {
+            assumeTrue(device.id == localDevice)
+        } else {
+            assumeTrue(device.isUsbOutput() && context.prefersPerfect(device.productName.toString()))
+            assumeTrue((matchingMode(manager.getSupportedMixerAttributes(device), spec) != null) == perfect)
+        }
         fun silence(bits: Int, rate: Int): File {
             val stride = bits / 4
             val size = stride * rate * 2
@@ -79,6 +101,22 @@ class UsbPrepareTest {
             assertTrue(ready.await(10, TimeUnit.SECONDS))
             assertNull(failure)
             val snapshot = AudioDiagnostics.snapshot()
+            if (localDevice != null) {
+                test.sendStatus(2, android.os.Bundle().apply {
+                    putString("prepared", "type=${device.type} ${snapshot.format}")
+                })
+                // Some devices report the routed device before play(), others only while playing.
+                if (snapshot.mode == OutputMode.WIRED) {
+                    assertTrue(isJackType(device.type))
+                    assertTrue(snapshot.badge()?.startsWith("AudioTrack · ") == true)
+                } else {
+                    assertEquals(OutputMode.SYSTEM, snapshot.mode)
+                    assertNull(snapshot.badge())
+                }
+                assertEquals(encoding, snapshot.encoding)
+                assertTrue(snapshot.format?.contains("$rate Hz") == true)
+                return
+            }
             assertEquals(if (perfect) OutputMode.REQUESTED else OutputMode.UNSUPPORTED, snapshot.mode)
             assertEquals(encoding, snapshot.encoding)
             val preferred = manager.getPreferredMixerAttributes(attributes.platformAudioAttributes, device)

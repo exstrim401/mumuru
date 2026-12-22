@@ -61,11 +61,13 @@ class PlaybackService : MediaSessionService(), Player.Listener {
     }
     private val devices = object : AudioDeviceCallback() {
         override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) {
-            if (removedDevices.any { it.isUsbOutput() }) resetOutput()
+            if (removedDevices.any { it.isUsbOutput() || (it.isSink && isJackType(it.type)) }) resetOutput()
         }
         override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) {
             if (session.player.currentMediaItem != null && addedDevices.any {
-                    it.isUsbOutput() && prefersPerfect(it.productName.toString())
+                    it.isUsbOutput() && prefersPerfect(it.productName.toString()) ||
+                        it.isSink && isJackType(it.type) &&
+                        audio.jackRoute()?.id == it.id
                 }) resetOutput()
         }
     }
