@@ -39,6 +39,7 @@ import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -157,6 +158,7 @@ private fun LibraryScreen(model: MumuruModel, theme: Int, showPlayer: Boolean,
     }
     var remove by remember { mutableStateOf<Entry?>(null) }
     var player by remember { mutableStateOf<MediaController?>(null) }
+    var pendingPlay by remember { mutableStateOf<Job?>(null) }
     var current by remember { mutableStateOf<String?>(null) }
     var playing by remember { mutableStateOf(false) }
     var expanded by rememberSaveable { mutableStateOf(false) }
@@ -198,6 +200,7 @@ private fun LibraryScreen(model: MumuruModel, theme: Int, showPlayer: Boolean,
     }
     fun play(entry: Entry, resumeAt: Long? = null, fromFeed: Boolean = false) {
         val controller = player ?: return
+        pendingPlay?.cancel()
         val same = current == entry.episode.id
         val loadedOffline = controller.currentMediaItem?.mediaMetadata?.extras?.getBoolean("offline") == true
         val sourceChanged = loadedOffline != (entry.local != null)
@@ -214,7 +217,7 @@ private fun LibraryScreen(model: MumuruModel, theme: Int, showPlayer: Boolean,
             controller.playbackState != Player.STATE_IDLE) {
             if (resumeAt != null) controller.seekTo(resumeAt)
             startPlayback()
-        } else scope.launch {
+        } else pendingPlay = scope.launch {
             try {
                 // Resolve the latest enclosure or download after an idle restore.
                 val point = if (same) controller.currentMediaItem?.resumePoint(entry) ?: 0L else entry.position
@@ -223,6 +226,8 @@ private fun LibraryScreen(model: MumuruModel, theme: Int, showPlayer: Boolean,
                 controller.setMediaItem(item, start)
                 controller.prepare()
                 startPlayback()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (_: Exception) {
                 model.error.value = R.string.play_error
             }
@@ -442,6 +447,15 @@ private fun LibraryScreen(model: MumuruModel, theme: Int, showPlayer: Boolean,
         queueOpen = false
         queue.selectFromQueue(it.episode.id)
         play(it)
+    }, clear = {
+        pendingPlay?.cancel()
+        queue.clearAll()
+        player?.apply {
+            pause()
+            stop()
+            clearMediaItems()
+        }
+        expanded = false
     }) { queueOpen = false }
     if (diagnostics) DiagnosticsDialog { diagnostics = false }
     if (settings) ModalBottomSheet(onDismissRequest = { settings = false },

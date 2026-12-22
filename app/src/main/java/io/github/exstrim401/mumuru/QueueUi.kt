@@ -40,7 +40,7 @@ internal fun QueueButton(count: Int, open: () -> Unit) {
 @Composable
 internal fun QueueSheet(queue: PlaybackQueue, entries: List<Entry>, ready: Boolean,
                         current: String?, playing: Boolean,
-                        play: (Entry) -> Unit, close: () -> Unit) {
+                        play: (Entry) -> Unit, clear: () -> Unit, close: () -> Unit) {
     val queued by queue.ids.collectAsStateWithLifecycle()
     val previous by queue.previous.collectAsStateWithLifecycle()
     val byId = remember(entries) { entries.associateBy { it.episode.id } }
@@ -67,7 +67,9 @@ internal fun QueueSheet(queue: PlaybackQueue, entries: List<Entry>, ready: Boole
         Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(R.string.play_queue), Modifier.weight(1f),
                 style = MaterialTheme.typography.titleLarge)
-            if (ids.isNotEmpty() || past.isNotEmpty()) TextButton(queue::clear) { Text(stringResource(R.string.queue_clear)) }
+            if (active != null || queued.isNotEmpty() || past.isNotEmpty()) {
+                TextButton(clear, enabled = ready) { Text(stringResource(R.string.queue_clear)) }
+            }
             IconButton(close) { Icon(Icons.Rounded.Close, stringResource(R.string.close)) }
         }
         if (ids.isEmpty() && active == null && past.isEmpty())

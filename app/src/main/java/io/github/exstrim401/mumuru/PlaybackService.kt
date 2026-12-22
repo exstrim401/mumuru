@@ -126,12 +126,13 @@ class PlaybackService : MediaSessionService(), Player.Listener {
         audioPreferences().registerOnSharedPreferenceChangeListener(preferenceListener)
         audio.registerAudioDeviceCallback(devices, main)
         scope.launch {
+            if (!queue.restoreCurrent) return@launch
             val previous = Library.get(applicationContext).dao().lastPlayedEntry() ?: return@launch
             val item = withContext(Dispatchers.IO) {
                 runCatching { previous.mediaItem(resumePoint = 0) }.getOrNull()
             } ?: return@launch
             // Loading the timeline alone keeps the player idle and does not open the audio source.
-            if (!selectionChanged && player.mediaItemCount == 0 && !player.playWhenReady) {
+            if (queue.restoreCurrent && !selectionChanged && player.mediaItemCount == 0 && !player.playWhenReady) {
                 queue.restoreHistory(listOf(item.mediaId))
                 player.setMediaItem(item, previous.position.coerceAtLeast(0))
             }

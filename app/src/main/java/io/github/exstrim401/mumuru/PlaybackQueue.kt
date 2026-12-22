@@ -14,6 +14,8 @@ internal class PlaybackQueue(
     private val state = MutableStateFlow(initial.distinct())
     val ids = state.asStateFlow()
     private var currentId: String? = null
+    var restoreCurrent = true
+        private set
     private val played = MutableStateFlow<List<String>>(emptyList())
     val previous = played.asStateFlow()
     private var selectedPrevious: String? = null
@@ -56,6 +58,7 @@ internal class PlaybackQueue(
         val past = played.value
         val back = backFrom != null && backFrom == current && past.lastOrNull() == id
         currentId = id
+        restoreCurrent = true
         if (current != null && (back || returning) && id in past) {
             val index = past.lastIndexOf(id)
             val forward = past.drop(index + 1) + current
@@ -84,6 +87,12 @@ internal class PlaybackQueue(
     }
 
     fun remove(id: String) = update(state.value - id)
+    fun clearAll() {
+        currentId = null
+        restoreCurrent = false
+        clear()
+    }
+
     fun clear() {
         selectedPrevious = null
         update(emptyList())
@@ -115,7 +124,10 @@ internal class PlaybackQueue(
                     putInt("queueDepth", depth)
                 }
             }, { save("ids", it) }).also {
-                it.restoreHistory(read("history"), prefs.getInt("queueDepth", 0))
+                val history = read("history")
+                // A missing preference predates the queue; an explicitly empty one means Clear.
+                it.restoreCurrent = !prefs.contains("history") || history.isNotEmpty()
+                it.restoreHistory(history, prefs.getInt("queueDepth", 0))
                 shared = it
             }
         }

@@ -46,6 +46,43 @@ class LibraryTest {
         compose.onNodeWithText(details).assertDoesNotExist()
     }
 
+    @Test fun manualClearRemovesTheOnlyItemFromTheSession() {
+        val activity = compose.activity
+        org.junit.Assume.assumeTrue(activity.packageName.endsWith(".rcverify"))
+        val dao = Library.get(activity).dao()
+        val queue = PlaybackQueue.get(activity)
+        val id = digest("clear-test")
+        val episode = Episode(id, "fixture", "Sample", "Author", "", 0,
+            Addresses.seal("https://example.invalid/test.mp3"))
+        dao.save(listOf(episode))
+        dao.initialize(listOf(Listening(id, position = 42000L, lastPlayed = 1L)))
+        val item = runBlocking { requireNotNull(dao.entry(id)).mediaItem() }
+        val token = androidx.media3.session.SessionToken(activity,
+            android.content.ComponentName(activity, PlaybackService::class.java))
+        val future = compose.runOnUiThread {
+            androidx.media3.session.MediaController.Builder(activity, token).buildAsync()
+        }
+        try {
+            val controller = future.get(10, java.util.concurrent.TimeUnit.SECONDS)
+            compose.runOnUiThread {
+                queue.started(id)
+                controller.setMediaItem(item, 42000L)
+            }
+            compose.waitUntil(5000) {
+                compose.onAllNodes(androidx.compose.ui.test.hasTestTag("mini-player")).fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithContentDescription(activity.getString(R.string.play_queue)).performClick()
+            compose.onNodeWithText(activity.getString(R.string.queue_clear)).performClick()
+            compose.waitUntil(5000) { compose.runOnUiThread { controller.mediaItemCount == 0 } }
+            compose.onNodeWithText(activity.getString(R.string.queue_empty)).assertIsDisplayed()
+            compose.onNodeWithTag("mini-player").assertDoesNotExist()
+            assertFalse(queue.restoreCurrent)
+            assertEquals(42000L, runBlocking { dao.entry(id)?.position })
+        } finally {
+            compose.runOnUiThread { androidx.media3.session.MediaController.releaseFuture(future) }
+        }
+    }
+
     @Test fun queueShowsPreviousCurrentAndUpcomingRecordings() {
         val context = compose.activity
         val entries = listOf("First", "Second", "Third").map {
@@ -57,7 +94,7 @@ class LibraryTest {
         queue.started("Second")
         compose.runOnUiThread {
             context.setContent {
-                MaterialTheme { QueueSheet(queue, entries, true, "Second", true, {}) {} }
+                MaterialTheme { QueueSheet(queue, entries, true, "Second", true, {}, queue::clearAll) {} }
             }
         }
         for (entry in entries) compose.onNodeWithText(entry.episode.title).assertIsDisplayed()
@@ -79,7 +116,7 @@ class LibraryTest {
         var selected: String? = null
         compose.runOnUiThread {
             context.setContent {
-                MaterialTheme { QueueSheet(queue, entries, true, null, false, { selected = it.episode.id }) {} }
+                MaterialTheme { QueueSheet(queue, entries, true, null, false, { selected = it.episode.id }, queue::clearAll) {} }
             }
         }
         fun buttons(id: Int) = compose.onAllNodesWithContentDescription(context.getString(id))
