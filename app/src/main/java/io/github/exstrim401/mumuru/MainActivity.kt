@@ -196,17 +196,24 @@ private fun LibraryScreen(model: MumuruModel, theme: Int, showPlayer: Boolean,
             model.error.value = null
         }
     }
-    fun play(entry: Entry, resumeAt: Long? = null) {
+    fun play(entry: Entry, resumeAt: Long? = null, fromFeed: Boolean = false) {
         val controller = player ?: return
         val same = current == entry.episode.id
         val loadedOffline = controller.currentMediaItem?.mediaMetadata?.extras?.getBoolean("offline") == true
         val sourceChanged = loadedOffline != (entry.local != null)
+        fun startPlayback() {
+            if (fromFeed) {
+                queue.clear()
+                expanded = true
+            }
+            controller.play()
+        }
         if (same && playing && resumeAt == null) {
             controller.pause()
         } else if (same && controller.playerError == null && !sourceChanged &&
             controller.playbackState != Player.STATE_IDLE) {
             if (resumeAt != null) controller.seekTo(resumeAt)
-            controller.play()
+            startPlayback()
         } else scope.launch {
             try {
                 // Resolve the latest enclosure or download after an idle restore.
@@ -215,7 +222,7 @@ private fun LibraryScreen(model: MumuruModel, theme: Int, showPlayer: Boolean,
                 val start = resumeAt ?: if (same) controller.currentPosition.coerceAtLeast(0) else 0L
                 controller.setMediaItem(item, start)
                 controller.prepare()
-                controller.play()
+                startPlayback()
             } catch (_: Exception) {
                 model.error.value = R.string.play_error
             }
@@ -381,7 +388,8 @@ private fun LibraryScreen(model: MumuruModel, theme: Int, showPlayer: Boolean,
                 LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     itemsIndexed(visible, key = { _, entry -> entry.episode.id }) { index, entry ->
                         EpisodeCard(entry, current == entry.episode.id && playing, player != null,
-                            transfers[entry.episode.id], { play(entry) }, { model.toggle(entry.episode.id) },
+                            transfers[entry.episode.id], { play(entry, fromFeed = !history && tab == 0) },
+                            { model.toggle(entry.episode.id) },
                             { requestDownload(entry.episode) }, { changeFilter(filter.include(searchKey(it))) }, history = history,
                             cancel = { model.downloads.enqueue(entry.episode.id, cancel = true) },
                             retry = { model.downloads.enqueue(entry.episode.id) },
