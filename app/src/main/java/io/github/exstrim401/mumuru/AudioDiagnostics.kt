@@ -68,19 +68,24 @@ internal fun usbProfiles(manager: AudioManager): List<UsbProfile> =
 
 internal object AudioDiagnostics {
     private var sourceId by mutableStateOf<String?>(null)
-    var source by mutableStateOf<SourceAudio?>(null)
-        private set
+    private var selected by mutableStateOf<SourceAudio?>(null)
+    private var measured by mutableIntStateOf(0)
+    val source: SourceAudio? get() = selected?.let {
+        if (it.streaming && (it.codec == "audio/mp4a-latm" || it.codec == "audio/aac"))
+            it.copy(currentBitrate = measured) else it
+    }
     @Volatile private var track = WeakReference<AudioTrack>(null)
     @Volatile private var mixer = WeakReference<UsbMixer>(null)
 
     fun sourceFor(id: String) = source.takeIf { sourceId == id }
 
     fun updateSource(id: String?, value: SourceAudio?) {
-        if (id != sourceId || value != null) source = value
+        if (id != sourceId || value != null) selected = value
         sourceId = id
     }
 
     fun clear() {
+        measured = 0
         updateSource(null, null)
         track.clear()
         mixer.get()?.clear()
@@ -89,7 +94,7 @@ internal object AudioDiagnostics {
 
     // Observe Media3's own AudioTrack without creating a second playback stream.
     @androidx.annotation.OptIn(UnstableApi::class)
-    fun renderers(context: Context, usb: UsbMixer): DefaultRenderersFactory = object : FlacRenderers(context) {
+    fun renderers(context: Context, usb: UsbMixer): DefaultRenderersFactory = object : FlacRenderers(context, { measured = it }) {
         override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioOutputPlaybackParams: Boolean): AudioSink {
             mixer = WeakReference(usb)
             val manager = context.getSystemService(AudioManager::class.java)

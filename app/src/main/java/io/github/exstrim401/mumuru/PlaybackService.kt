@@ -126,7 +126,8 @@ class PlaybackService : MediaSessionService(), Player.Listener {
         } ?: (player as ExoPlayer).audioFormat
         AudioDiagnostics.updateSource(player.currentMediaItem?.mediaId, format?.let {
             SourceAudio(it.containerMimeType, it.sampleMimeType, it.pcmEncoding, it.sampleRate,
-                it.channelCount, it.averageBitrate)
+                it.channelCount, it.averageBitrate,
+                streaming = player.currentMediaItem?.localConfiguration?.uri?.scheme == "mumuru")
         })
     }
 

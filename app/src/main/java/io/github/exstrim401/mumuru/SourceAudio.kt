@@ -10,7 +10,8 @@ import java.text.NumberFormat
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal data class SourceAudio(
     val container: String?, val codec: String?, val encoding: Int,
-    val sampleRate: Int, val channels: Int, val averageBitrate: Int
+    val sampleRate: Int, val channels: Int, val averageBitrate: Int, val streaming: Boolean = false,
+    val currentBitrate: Int = 0
 ) {
     val name: String? get() {
         val audio = when (codec) {
@@ -48,6 +49,8 @@ internal data class SourceAudio(
         val precision = bits?.let {
             val floating = encoding == C.ENCODING_PCM_FLOAT || encoding == C.ENCODING_PCM_DOUBLE
             stringResource(if (floating) R.string.source_float else R.string.source_bits, it)
+        } ?: currentBitrate.takeIf { it > 0 }?.let {
+            stringResource(R.string.source_bitrate, (it + 500L) / 1000)
         } ?: averageBitrate.takeIf { it > 0 && codec != "audio/raw" }?.let {
             stringResource(R.string.source_bitrate, it / 1000)
         }
