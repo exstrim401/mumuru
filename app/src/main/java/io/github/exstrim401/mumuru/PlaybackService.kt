@@ -14,6 +14,7 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import android.graphics.Bitmap
@@ -82,6 +83,9 @@ class PlaybackService : MediaSessionService(), Player.Listener {
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     override fun onCreate() {
         super.onCreate()
+        setMediaNotificationProvider(DefaultMediaNotificationProvider(this).apply {
+            setSmallIcon(R.drawable.ic_mumuru_notification)
+        })
         val player = ExoPlayer.Builder(this, AudioDiagnostics.renderers(this, mixer))
             .setMediaSourceFactory(DefaultMediaSourceFactory(StreamCache.factory(this)))
             .setAudioAttributes(AudioAttributes.DEFAULT, true)
