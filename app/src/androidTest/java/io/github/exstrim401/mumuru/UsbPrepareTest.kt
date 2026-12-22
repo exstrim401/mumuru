@@ -21,11 +21,14 @@ import java.util.concurrent.TimeUnit
 @androidx.annotation.OptIn(UnstableApi::class)
 class UsbPrepareTest {
     @Test fun prepare24() = prepare(24, AudioFormat.ENCODING_PCM_24BIT_PACKED)
+    @Test fun prepare24At96() = prepare(24, AudioFormat.ENCODING_PCM_24BIT_PACKED, 96000)
+    @Test fun switch16To24At96() = prepare(24, AudioFormat.ENCODING_PCM_24BIT_PACKED, 96000, switch = true)
     @Test fun prepare32() = prepare(32, AudioFormat.ENCODING_PCM_32BIT)
     @Test fun prepareUnsupportedRateWithoutPerfectMixer() =
         prepare(16, AudioFormat.ENCODING_PCM_16BIT, 44100, false)
 
-    private fun prepare(bits: Int, encoding: Int, rate: Int = 48000, perfect: Boolean = true) {
+    private fun prepare(bits: Int, encoding: Int, rate: Int = 48000, perfect: Boolean = true,
+                        switch: Boolean = false) {
         val test = InstrumentationRegistry.getInstrumentation()
         val context = test.targetContext
         val manager = context.getSystemService(AudioManager::class.java)
@@ -34,31 +37,42 @@ class UsbPrepareTest {
         assumeTrue(device != null && device.isUsbOutput() && context.prefersPerfect(device.productName.toString()))
         val spec = PcmSpec(rate, encoding, AudioFormat.CHANNEL_OUT_STEREO)
         assumeTrue((matchingMode(manager.getSupportedMixerAttributes(requireNotNull(device)), spec) != null) == perfect)
-        val stride = bits / 4
-        val size = stride * rate * 2
-        val file = File.createTempFile("silence", ".wav", context.cacheDir)
-        val mixer = UsbMixer(context)
-        var player: ExoPlayer? = null
-        val ready = CountDownLatch(1)
-        var failure: Int? = null
-        try {
+        fun silence(bits: Int, rate: Int): File {
+            val stride = bits / 4
+            val size = stride * rate * 2
+            val file = File.createTempFile("silence", ".wav", context.cacheDir)
             file.writeBytes(ByteBuffer.allocate(44 + size).order(ByteOrder.LITTLE_ENDIAN).apply {
                 put("RIFF".toByteArray()).putInt(size + 36).put("WAVEfmt ".toByteArray())
                 putInt(16).putShort(1).putShort(2).putInt(rate).putInt(stride * rate)
                 putShort(stride.toShort()).putShort(bits.toShort()).put("data".toByteArray()).putInt(size)
             }.array())
+            return file
+        }
+        val file = silence(bits, rate)
+        val first = if (switch) silence(16, 48000) else null
+        val mixer = UsbMixer(context)
+        var player: ExoPlayer? = null
+        val ready = CountDownLatch(1)
+        var failure: Int? = null
+        try {
             test.runOnMainSync {
                 player = ExoPlayer.Builder(context, AudioDiagnostics.renderers(context, mixer)).build().apply {
+                    var switching = first != null
                     addListener(object : Player.Listener {
                         override fun onPlaybackStateChanged(playbackState: Int) {
-                            if (playbackState == Player.STATE_READY) ready.countDown()
+                            if (playbackState != Player.STATE_READY) return
+                            if (switching) {
+                                switching = false
+                                setMediaItem(MediaItem.fromUri(file.toUri()))
+                                prepare()
+                            } else ready.countDown()
                         }
                         override fun onPlayerError(error: PlaybackException) {
                             failure = error.errorCode
                             ready.countDown()
                         }
                     })
-                    setMediaItem(MediaItem.fromUri(file.toUri()))
+                    setMediaItem(MediaItem.fromUri((first ?: file).toUri()))
                     prepare()
                 }
             }
@@ -78,6 +92,7 @@ class UsbPrepareTest {
             mixer.clear()
             AudioDiagnostics.clear()
             file.delete()
+            first?.delete()
         }
     }
 }

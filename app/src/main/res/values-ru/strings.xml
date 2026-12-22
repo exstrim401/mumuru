@@ -141,6 +141,10 @@
     <string name="system_mixer">Микшер Android</string>
     <string name="mixer_unsupported">Микшер Android · Нет точного совпадения для bit-perfect</string>
     <string name="mixer_rejected">Микшер Android · Запрос bit-perfect отклонён</string>
+    <string name="mixer_processing">Микшер Android · Для обработки звука требуется преобразование в PCM 16</string>
+    <string name="float_conversion">Mumuru преобразует float в целочисленный PCM 32. Bit-perfect относится к выводу по USB после преобразования. Пики за пределами ±1 обрезаются.</string>
+    <string name="mixer_track_failed">Микшер Android · Не удалось открыть AudioTrack с исходной разрядностью</string>
+    <string name="mixer_track_mismatch">Микшер Android · AudioTrack вернул другой формат</string>
     <string name="mixer_requested">Bit-perfect запрошен · Ожидание воспроизведения</string>
     <string name="mixer_matched">Bit-perfect · Настройка Android, маршрут и PCM совпадают</string>
     <string name="mixer_unverified">Bit-perfect запрошен · Вывод не подтверждён</string>

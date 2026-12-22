@@ -38,6 +38,9 @@ internal fun Context.setPerfect(deviceName: String, enabled: Boolean) {
 internal enum class OutputMode(val label: Int) {
     SYSTEM(R.string.system_mixer),
     UNSUPPORTED(R.string.mixer_unsupported),
+    PROCESSING(R.string.mixer_processing),
+    TRACK_FAILED(R.string.mixer_track_failed),
+    TRACK_MISMATCH(R.string.mixer_track_mismatch),
     REJECTED(R.string.mixer_rejected),
     REQUESTED(R.string.mixer_requested),
     MATCHED(R.string.mixer_matched),

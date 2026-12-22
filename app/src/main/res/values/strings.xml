@@ -137,6 +137,10 @@
     <string name="unavailable">Unavailable</string>
     <string name="system_mixer">Android mixer</string>
     <string name="mixer_unsupported">Android mixer · No exact bit-perfect match</string>
+    <string name="mixer_processing">Android mixer · Audio processing requires conversion to PCM 16</string>
+    <string name="float_conversion">Mumuru converts float samples to integer PCM 32. Bit-perfect describes the USB output after conversion. Peaks outside ±1 are clipped.</string>
+    <string name="mixer_track_failed">Android mixer · Could not open the high-resolution AudioTrack</string>
+    <string name="mixer_track_mismatch">Android mixer · AudioTrack returned a different format</string>
     <string name="mixer_rejected">Android mixer · Bit-perfect request failed</string>
     <string name="mixer_requested">Bit-perfect requested · Waiting for playback</string>
     <string name="mixer_matched">Bit-perfect · Android preference, route and PCM match</string>

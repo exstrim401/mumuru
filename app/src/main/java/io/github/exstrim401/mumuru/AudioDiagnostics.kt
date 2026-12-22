@@ -93,10 +93,15 @@ internal object AudioDiagnostics {
         override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioOutputPlaybackParams: Boolean): AudioSink {
             mixer = WeakReference(usb)
             val delegate = AudioTrackAudioOutputProvider.Builder(context).build()
+            lateinit var sink: IntegerPcmSink
             val provider = object : AudioOutputProvider by delegate {
                 override fun getAudioOutput(config: AudioOutputProvider.OutputConfig): AudioTrackAudioOutput {
                     val spec = PcmSpec(config.sampleRate, config.encoding, config.channelMask)
-                    val requested = usb.configure(config.audioAttributes.platformAudioAttributes, spec)
+                    val reason = sink.fallbackReason(config.encoding, usb.status(null))
+                    val requested = if (reason != null) {
+                        usb.clear(reason)
+                        false
+                    } else usb.configure(config.audioAttributes.platformAudioAttributes, spec)
                     val output = try {
                         delegate.getAudioOutput(config)
                     } catch (failure: AudioOutputProvider.InitializationException) {
@@ -117,17 +122,19 @@ internal object AudioDiagnostics {
                 .setEnableFloatOutput(enableFloatOutput)
                 .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParams)
                 .setAudioOutputProvider(provider).build()
-            return IntegerPcmSink(fallback, open = open@{ format, sessionId ->
+            sink = IntegerPcmSink(fallback, open = open@{ format, sessionId ->
                 val attributes = fallback.audioAttributes
                 val spec = PcmSpec(format.sampleRate, format.pcmEncoding, AudioFormat.CHANNEL_OUT_STEREO)
                 if (!usb.configure(attributes.platformAudioAttributes, spec)) return@open null
                 var accepted = false
+                var failure = OutputMode.TRACK_FAILED
                 try {
                     val config = delegate.getOutputConfig(AudioOutputProvider.FormatConfig.Builder(format)
                         .setAudioAttributes(attributes).setAudioSessionId(sessionId)
                         .setEnableHighResolutionPcmOutput(true).build())
                     val direct = delegate.getAudioOutput(config)
                     if (!spec.matches(direct.audioTrack.format.pcmSpec())) {
+                        failure = OutputMode.TRACK_MISMATCH
                         direct.release()
                         return@open null
                     }
@@ -141,9 +148,10 @@ internal object AudioDiagnostics {
                 } catch (_: RuntimeException) {
                     null
                 } finally {
-                    if (!accepted) usb.clear(OutputMode.REJECTED)
+                    if (!accepted) usb.clear(failure)
                 }
             }, clear = { usb.clear() })
+            return sink
         }
     }
 
@@ -192,6 +200,10 @@ internal fun DiagnosticsDialog(close: () -> Unit) {
                 Field(R.string.track_format, track.format ?: unknown)
                 Field(R.string.route, track.route ?: unknown)
                 Text(stringResource(track.mode.label), style = MaterialTheme.typography.bodyMedium)
+                if (AudioDiagnostics.source?.encoding == AudioFormat.ENCODING_PCM_FLOAT &&
+                    track.encoding == AudioFormat.ENCODING_PCM_32BIT) {
+                    Text(stringResource(R.string.float_conversion), style = MaterialTheme.typography.bodySmall)
+                }
                 Text(stringResource(R.string.mixer_note), style = MaterialTheme.typography.bodySmall)
                 if (profiles?.isEmpty() == true) Text(stringResource(R.string.no_usb))
                 profiles?.forEach { usb ->
