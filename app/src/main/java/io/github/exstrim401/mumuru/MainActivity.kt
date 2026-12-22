@@ -148,6 +148,13 @@ private fun LibraryScreen(model: MumuruModel, theme: Int, showPlayer: Boolean,
     var patreon by rememberSaveable { mutableStateOf(false) }
     var confirmPatreon by rememberSaveable { mutableStateOf(false) }
     var download by remember { mutableStateOf<Episode?>(null) }
+    fun requestDownload(episode: Episode) {
+        if (prefs.getBoolean("sharedDownloadsConfirmed", false)) {
+            model.downloads.enqueue(episode.id)
+        } else {
+            download = episode
+        }
+    }
     var remove by remember { mutableStateOf<Entry?>(null) }
     var player by remember { mutableStateOf<MediaController?>(null) }
     var current by remember { mutableStateOf<String?>(null) }
@@ -378,7 +385,7 @@ private fun LibraryScreen(model: MumuruModel, theme: Int, showPlayer: Boolean,
                     itemsIndexed(visible, key = { _, entry -> entry.episode.id }) { index, entry ->
                         EpisodeCard(entry, current == entry.episode.id && playing, player != null,
                             transfers[entry.episode.id], { play(entry) }, { model.toggle(entry.episode.id) },
-                            { download = entry.episode }, { changeFilter(filter.include(searchKey(it))) }, history = history,
+                            { requestDownload(entry.episode) }, { changeFilter(filter.include(searchKey(it))) }, history = history,
                             cancel = { model.downloads.enqueue(entry.episode.id, cancel = true) },
                             retry = { model.downloads.enqueue(entry.episode.id) },
                             remove = { remove = entry },
@@ -419,7 +426,7 @@ private fun LibraryScreen(model: MumuruModel, theme: Int, showPlayer: Boolean,
     if (expanded && active != null) player?.let {
         PlayerSheet(it, active, playing, { play(active) }, { expanded = false },
             favorite = { model.toggle(active.episode.id) },
-            download = { if (active.local != null) remove = active else download = active.episode },
+            download = { if (active.local != null) remove = active else requestDownload(active.episode) },
             transfer = transfers[active.episode.id],
             cancel = { model.downloads.enqueue(active.episode.id, cancel = true) },
             retry = { model.downloads.enqueue(active.episode.id) },
@@ -495,7 +502,13 @@ private fun LibraryScreen(model: MumuruModel, theme: Int, showPlayer: Boolean,
     }
     download?.let { item ->
         AlertDialog(onDismissRequest = { download = null }, text = { Text(stringResource(R.string.shared)) },
-            confirmButton = { TextButton({ model.downloads.enqueue(item.id); download = null }) { Text(stringResource(R.string.download)) } },
+            confirmButton = {
+                TextButton({
+                    prefs.edit { putBoolean("sharedDownloadsConfirmed", true) }
+                    model.downloads.enqueue(item.id)
+                    download = null
+                }) { Text(stringResource(R.string.download)) }
+            },
             dismissButton = { TextButton({ download = null }) { Text(stringResource(R.string.cancel)) } })
     }
     remove?.let { entry ->
