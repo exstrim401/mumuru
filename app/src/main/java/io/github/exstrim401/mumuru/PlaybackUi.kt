@@ -12,6 +12,7 @@ import androidx.compose.foundation.background
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
@@ -20,6 +21,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
@@ -284,7 +286,7 @@ internal fun PlayerSheet(player: Player, entry: Entry, playing: Boolean, play: (
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
                 SeekButton(false, seekable) { player.seekTo((player.currentPosition - 15_000).coerceAtLeast(0)) }
-                FilledIconButton(play, Modifier.size(80.dp), shape = androidx.compose.foundation.shape.CircleShape) {
+                FilledIconButton(play, Modifier.size(80.dp), shape = CircleShape) {
                     Icon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                         stringResource(if (playing) R.string.pause else R.string.play), Modifier.size(44.dp))
                 }
@@ -370,8 +372,11 @@ internal fun DurationToggle(duration: Long, position: Long, total: Boolean, togg
     val time = if (total) DateUtils.formatElapsedTime(duration / 1000)
         else "−" + DateUtils.formatElapsedTime((duration - position).coerceAtLeast(0) / 1000)
     val action = stringResource(if (total) R.string.show_remaining else R.string.show_duration)
-    Box(Modifier.sizeIn(minWidth = 64.dp, minHeight = 48.dp)
-        .clickable(onClickLabel = action, onClick = toggle), contentAlignment = Alignment.CenterEnd) {
+    val inset = 12.dp
+    Box(Modifier.offset(x = inset).minimumInteractiveComponentSize()
+        .clip(CircleShape)
+        .clickable(onClickLabel = action, onClick = toggle)
+        .padding(horizontal = inset, vertical = 6.dp), contentAlignment = Alignment.Center) {
         Text(time)
     }
 }
