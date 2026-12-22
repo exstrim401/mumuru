@@ -21,11 +21,12 @@ import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 class DownloadDeviceTest {
-    private fun wav(size: Int) = ByteBuffer.allocate(44 + size).order(ByteOrder.LITTLE_ENDIAN).apply {
+    private fun wav(size: Int, bits: Int = 16, floating: Boolean = false) = ByteBuffer.allocate(44 + size).order(ByteOrder.LITTLE_ENDIAN).apply {
         put("RIFF".toByteArray()).putInt(size + 36).put("WAVEfmt ".toByteArray())
-        putInt(16).putShort(1).putShort(2).putInt(48000).putInt(192000).putShort(4).putShort(16)
+        putInt(16).putShort(if (floating) 3 else 1).putShort(2).putInt(48000)
+        putInt(48000 * bits / 4).putShort((bits / 4).toShort()).putShort(bits.toShort())
         put("data".toByteArray()).putInt(size)
-        repeat(size) { put((it % 127).toByte()) }
+        repeat(size) { put((it % 251).toByte()) }
     }.array()
 
     @Test fun resumeAfterInterruption() = exercise("resume")
@@ -37,6 +38,12 @@ class DownloadDeviceTest {
     @Test fun inaccessibleLinkPreservesPartialForRetry() = exercise("access")
     @Test fun transientServerFailurePreservesPartialForRetry() = exercise("server")
     @Test fun recoverPublishedFileWithoutNetwork() = exercise("published")
+    @Test fun resumeAndEncode16() = exercise("encode16")
+    @Test fun resumeAndEncode24() = exercise("encode24")
+    @Test fun resumeAndEncode32() = exercise("encode32")
+    @Test fun keepFloatWav() = exercise("float")
+    @Test fun keepWavWhenEncodingRunsOutOfSpace() = exercise("encodeSpace")
+    @Test fun interruptedEncodingReusesDownloadedWave() = exercise("encodeInterrupted")
 
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     private fun exercise(scenario: String) {
@@ -47,7 +54,8 @@ class DownloadDeviceTest {
         val id = UUID.randomUUID().toString()
         val item = Episode(id, "fixture", "$id / demo: title", "Mumuru test", "", 0,
             Addresses.seal("https://example.invalid/test.wav"))
-        val original = wav(256 * 1024)
+        val bits = if (scenario == "float") 32 else scenario.removePrefix("encode").toIntOrNull() ?: 16
+        val original = wav(65536 * (bits / 4), bits, scenario == "float")
         val changed = original.clone().also { it[50] = 41 }
         var calls = 0
         val client = OkHttpClient.Builder().addInterceptor { chain ->
@@ -76,8 +84,17 @@ class DownloadDeviceTest {
                     (if (scenario == "binary") "binary/octet-stream" else "audio/wav").toMediaType()))
                 .build()
         }.build()
-        val storage = AudioDownload(db, context, client) {
-            if (scenario == "space" && calls == 2) 0L else Long.MAX_VALUE
+        var encoding = false
+        val storage = AudioDownload(db, context, client,
+            encodeWav = scenario.startsWith("encode") || scenario == "float",
+            encodingProgress = { _, _ ->
+                if (!encoding && scenario == "encodeInterrupted") {
+                    encoding = true
+                    throw kotlinx.coroutines.CancellationException()
+                }
+                encoding = true
+            }) {
+            if (scenario == "space" && calls == 2 || scenario == "encodeSpace" && encoding) 0L else Long.MAX_VALUE
         }
         try {
             dao.save(listOf(item))
@@ -103,6 +120,13 @@ class DownloadDeviceTest {
                 if (scenario == "server") assertTrue(failure is IOException)
                 else assertEquals(scenario, (failure as DownloadFailure).reason)
                 assertEquals(part, dao.partial(id))
+                assertNull(runBlocking { dao.entry(id) }?.local)
+            }
+            if (scenario == "encodeInterrupted") {
+                val failure = runCatching { runBlocking { storage.fetch(item) { _, _ -> } } }.exceptionOrNull()
+                assertTrue(failure is kotlinx.coroutines.CancellationException)
+                assertNull(dao.partial("encoding:$id"))
+                assertEquals(part.uri, dao.partial(id)?.uri)
                 assertNull(runBlocking { dao.entry(id) }?.local)
             }
             runBlocking { storage.fetch(item) { _, _ -> } }
@@ -141,6 +165,25 @@ class DownloadDeviceTest {
             }
             assertTrue(entry.favorite)
             assertEquals(240L, entry.position)
+            if (scenario == "encodeSpace") assertTrue(encoding)
+            if (scenario == "float") assertFalse(encoding)
+            if (scenario in listOf("encode16", "encode24", "encode32", "encodeInterrupted")) {
+                assertTrue(encoding)
+                assertEquals("audio/flac", resolver.getType(uri))
+                resolver.query(pending, arrayOf("_id"), null, null, null)?.use { assertFalse(it.moveToFirst()) }
+                val bytes = requireNotNull(resolver.openInputStream(uri)).use { it.readBytes() }
+                assertEquals("fLaC", bytes.decodeToString(0, 4))
+                val info = androidx.media3.extractor.FlacStreamMetadata(bytes, 8)
+                assertEquals(bits, info.bitsPerSample)
+                assertEquals(48000, info.sampleRate)
+                assertEquals(2, info.channels)
+                assertEquals(65536L, info.totalSamples)
+                // STREAMINFO stores the checksum of the original signed little-endian samples.
+                val md5 = java.security.MessageDigest.getInstance("MD5")
+                md5.update(original, 44, original.size - 44)
+                assertArrayEquals(md5.digest(), bytes.copyOfRange(26, 42))
+                return
+            }
             assertArrayEquals(if (scenario == "replace") changed else original,
                 resolver.openInputStream(uri)?.use { it.readBytes() })
             val extractor = MediaExtractor()

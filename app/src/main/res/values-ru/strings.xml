@@ -69,6 +69,9 @@
     <string name="favorites">Избранное</string>
     <string name="subscriptions">Подписки</string>
     <string name="downloads">Загрузки</string>
+    <string name="encode_wav">Сохранять WAV в формате FLAC</string>
+    <string name="encode_wav_details">Сжимать новые загрузки без потери качества звука: моно и стерео PCM 16, 24 или 32 бита. Временно потребуется дополнительное место. Float и неподдерживаемые файлы останутся в WAV.</string>
+    <string name="encoding_flac">Кодирование FLAC</string>
     <string name="add">Добавить ленту</string>
     <string name="patreon_login">Подключить Patreon</string>
     <string name="patreon_warning">Это неофициальная интеграция. Она использует недокументированные интерфейсы Patreon, может перестать работать или нарушать условия сервиса. Если автор предлагает личную RSS-ленту, лучше использовать её.\n\nMumuru хранит файлы cookie сеанса на устройстве для обновления лент, прослушивания и загрузки. Удалить их можно в настройках.</string>

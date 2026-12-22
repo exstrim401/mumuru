@@ -17,7 +17,7 @@ FetchContent_MakeAvailable(flac)
 # actual target. API 34 exposes fseeko via a large-file alias on 32-bit ABIs.
 target_compile_definitions(FLAC PRIVATE HAVE_FSEEKO=1)
 
-add_library(mumuru_flac SHARED flac.c)
+add_library(mumuru_flac SHARED flac.c encode.c)
 target_compile_options(mumuru_flac PRIVATE -Wall -Wextra -Werror)
 target_link_options(mumuru_flac PRIVATE -Wl,--exclude-libs,ALL)
 target_link_libraries(mumuru_flac PRIVATE FLAC::FLAC)

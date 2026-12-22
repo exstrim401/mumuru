@@ -10,6 +10,7 @@ An Android RSS podcast/ASMR listening app.
 - offline downloads
 - bit-perfect USB DAC support
 - integer FLAC decoding at 16, 24 and 32 bits with [libFLAC](https://xiph.org/flac/)
+- optional lossless WAV-to-FLAC conversion for integer PCM downloads
 
 Sadly, not all Patreon creators support RSS feeds, so this app supports signing in to your Patreon account. Warning! That probably violates the TOS.
 

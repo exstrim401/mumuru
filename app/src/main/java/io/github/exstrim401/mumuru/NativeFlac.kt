@@ -17,7 +17,7 @@ import androidx.media3.exoplayer.audio.DecoderAudioRenderer
 import androidx.media3.extractor.FlacStreamMetadata
 import java.nio.ByteBuffer
 
-private object NativeFlac {
+internal object NativeFlac {
     val available = try {
         System.loadLibrary("mumuru_flac")
         true
@@ -28,6 +28,9 @@ private object NativeFlac {
     external fun decode(handle: Long, input: ByteBuffer, offset: Int, length: Int,
                         output: ByteBuffer, reset: Boolean): Int
     external fun destroy(handle: Long)
+    external fun startEncoder(fd: Int, bits: Int, channels: Int, rate: Int, frames: Long): Long
+    external fun encode(handle: Long, buffer: ByteBuffer, bytes: Int): Boolean
+    external fun finishEncoder(handle: Long): Boolean
 }
 
 @androidx.annotation.OptIn(UnstableApi::class)

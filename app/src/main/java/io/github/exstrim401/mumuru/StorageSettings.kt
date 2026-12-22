@@ -1,6 +1,10 @@
 package io.github.exstrim401.mumuru
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.core.content.edit
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalConfiguration
@@ -54,6 +58,17 @@ internal fun StorageSettings(entries: List<Entry>) {
     HorizontalDivider()
     ListItem(headlineContent = { Text(stringResource(R.string.downloads)) },
         trailingContent = { Text(size(saved)) })
+    val prefs = remember(app) { app.getSharedPreferences("library", 0) }
+    var encode by remember { mutableStateOf(prefs.getBoolean(ENCODE_WAV, false)) }
+    ListItem(
+        headlineContent = { Text(stringResource(R.string.encode_wav)) },
+        supportingContent = { Text(stringResource(R.string.encode_wav_details)) },
+        trailingContent = { Switch(checked = encode, onCheckedChange = null) },
+        modifier = Modifier.toggleable(encode, role = Role.Switch) {
+            prefs.edit { putBoolean(ENCODE_WAV, it) }
+            encode = it
+        }
+    )
     val enabled = !clearing && (cached ?: 0) > 0
     ListItem(headlineContent = { Text(stringResource(R.string.stream_cache)) },
         supportingContent = {

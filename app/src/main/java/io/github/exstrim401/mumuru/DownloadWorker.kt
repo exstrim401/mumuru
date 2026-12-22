@@ -15,7 +15,8 @@ private const val PREFIX = "episode:"
 private const val CANCEL = "discard-partial"
 private const val RETRIES = 3
 
-data class Transfer(val running: Boolean, val failed: Boolean, val bytes: Long, val total: Long, val error: String?)
+data class Transfer(val running: Boolean, val failed: Boolean, val bytes: Long, val total: Long, val error: String?,
+                    val encoding: Boolean = false)
 
 internal fun downloadInput(id: String, cancel: Boolean): Data {
     require(id.matches(Regex("[0-9a-f]{64}")))
@@ -30,7 +31,7 @@ class Downloads(context: Context) {
                 val id = job.tags.first { it.startsWith(PREFIX) }.removePrefix(PREFIX)
                 id to Transfer(job.state == WorkInfo.State.RUNNING, job.state == WorkInfo.State.FAILED,
                     job.progress.getLong("bytes", 0), job.progress.getLong("total", -1),
-                    job.outputData.getString("error"))
+                    job.outputData.getString("error"), job.progress.getBoolean("encoding", false))
             }
     }
 
@@ -58,7 +59,9 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val id = inputData.getString("id") ?: return@withContext Result.failure()
         val db = Library.get(applicationContext)
-        val storage = AudioDownload(db, applicationContext, client)
+        val storage = AudioDownload(db, applicationContext, client, encodingProgress = { bytes, total ->
+            setProgress(workDataOf("bytes" to bytes, "total" to total, "encoding" to true))
+        })
         locks[id.hashCode().mod(locks.size)].withLock {
             try {
                 if (inputData.getBoolean(CANCEL, false)) {

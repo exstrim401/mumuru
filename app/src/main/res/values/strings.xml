@@ -54,6 +54,9 @@
     <string name="favorites">Favorites</string>
     <string name="subscriptions">Subscriptions</string>
     <string name="downloads">Downloads</string>
+    <string name="encode_wav">Save WAV downloads as FLAC</string>
+    <string name="encode_wav_details">Compress new mono and stereo PCM downloads (16, 24 or 32 bits) without audio loss. Requires temporary space. Float and unsupported files stay in WAV format.</string>
+    <string name="encoding_flac">Encoding FLAC</string>
     <string name="add">Add feed</string>
     <string name="patreon_login">Connect Patreon</string>
     <string name="patreon_warning">This unofficial integration uses undocumented Patreon interfaces. It may stop working or violate Patreon’s terms. Use a private RSS feed if available.\n\nMumuru stores session cookies on this device for refresh, streaming and downloads. You can clear them in Settings.</string>

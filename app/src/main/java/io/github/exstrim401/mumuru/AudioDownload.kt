@@ -57,6 +57,9 @@ internal fun mediaRequest(request: Request, cookies: () -> String?): Request {
 }
 
 private const val RESERVE = 16L * 1024 * 1024
+private const val COMPLETE_WAV = "complete-wav:"
+private const val COMPLETE_FLAC = "complete-flac:"
+private const val SCRATCH = "encoding:"
 
 internal fun checkDownloadSpace(available: Long, remaining: Long) {
     if (available < RESERVE || remaining.coerceAtLeast(1) > available - RESERVE) {
@@ -113,6 +116,8 @@ internal class AudioDownload(
     private val db: Library,
     private val context: Context,
     private val client: OkHttpClient,
+    private val encodeWav: Boolean = context.getSharedPreferences("library", 0).getBoolean(ENCODE_WAV, false),
+    private val encodingProgress: suspend (Long, Long) -> Unit = { _, _ -> },
     private val availableBytes: () -> Long = {
         StatFs(Environment.getExternalStorageDirectory().absolutePath).availableBytes
     }
@@ -131,7 +136,14 @@ internal class AudioDownload(
             if (it.moveToFirst()) it.getInt(0) == 1 else null
         }
 
+    private fun cleanScratch(id: String) {
+        val part = dao.partial(SCRATCH + id) ?: return
+        if (pending(part) == true) resolver.delete(part.uri.toUri(), null, null)
+        dao.forgetPartial(part.id)
+    }
+
     fun discard(id: String) {
+        cleanScratch(id)
         val part = dao.partial(id) ?: return
         when (pending(part)) {
             true -> resolver.delete(part.uri.toUri(), null, null)
@@ -141,9 +153,7 @@ internal class AudioDownload(
         dao.forgetPartial(id)
     }
 
-    private fun create(item: Episode, hash: String, mime: String, suffix: String,
-                       total: Long = -1, validator: String? = null): PartialDownload {
-        discard(item.id)
+    private fun insertPending(item: Episode, mime: String, suffix: String): android.net.Uri {
         val date = if (item.published > 0) {
             "${Instant.ofEpochMilli(item.published).atZone(ZoneOffset.UTC).toLocalDate()} - "
         } else ""
@@ -153,9 +163,15 @@ internal class AudioDownload(
             put(Media.MIME_TYPE, mime)
             put(Media.IS_PENDING, 1)
         }
+        return resolver.insert(Media.EXTERNAL_CONTENT_URI, values) ?: throw IOException()
+    }
+
+    private fun create(item: Episode, hash: String, mime: String, suffix: String,
+                       total: Long = -1, validator: String? = null): PartialDownload {
+        discard(item.id)
         val etag = validator?.takeIf { it.startsWith('"') && it.endsWith('"') }
             ?.let { Base64.encodeToString(Addresses.seal(it), Base64.NO_WRAP) }
-        val uri = resolver.insert(Media.EXTERNAL_CONTENT_URI, values) ?: throw IOException()
+        val uri = insertPending(item, mime, suffix)
         val part = PartialDownload(item.id, uri.toString(), hash, etag, total)
         try {
             dao.save(part)
@@ -164,6 +180,48 @@ internal class AudioDownload(
             throw e
         }
         return part
+    }
+
+    // Keep the completed WAV pending until libFLAC verifies the entire encoded stream.
+    private suspend fun compress(item: Episode, original: PartialDownload): PartialDownload {
+        if (!encodeWav || !NativeFlac.available) return original
+        val source = original.uri.toUri()
+        val hash = original.urlHash.removePrefix(COMPLETE_WAV)
+        try {
+            val fd = resolver.openFileDescriptor(source, "r") ?: return original
+            val target = ParcelFileDescriptor.AutoCloseInputStream(fd).use { input ->
+                val pcm = input.channel.wavPcm() ?: return original
+                dao.save(original.copy(urlHash = COMPLETE_WAV + hash, etag = null))
+                val uri = insertPending(item, "audio/flac", "flac")
+                try {
+                    dao.save(PartialDownload(SCRATCH + item.id, uri.toString(), hash, null, -1))
+                } catch (e: Exception) {
+                    resolver.delete(uri, null, null)
+                    throw e
+                }
+                resolver.openFileDescriptor(uri, "rw")?.use { output ->
+                    if (!input.channel.encodeFlac(pcm, output.fd, availableBytes, encodingProgress)) return original
+                    android.system.Os.fsync(output.fileDescriptor)
+                } ?: return original
+                uri
+            }
+            currentCoroutineContext().ensureActive()
+            val encoded = original.copy(uri = target.toString(),
+                urlHash = COMPLETE_FLAC + hash, etag = null, total = -1)
+            // Atomically switch the publication and cleanup roles, including across process death.
+            db.runInTransaction {
+                dao.save(encoded)
+                dao.save(original.copy(id = SCRATCH + item.id))
+            }
+            return encoded
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // A failed optional conversion must not cost another network download.
+            return original
+        } finally {
+            runCatching { cleanScratch(item.id) }
+        }
     }
 
     private fun finish(part: PartialDownload) {
@@ -181,6 +239,7 @@ internal class AudioDownload(
     }
 
     suspend fun fetch(item: Episode, report: suspend (Long, Long) -> Unit) {
+        cleanScratch(item.id)
         val existing = dao.partial(item.id)
         if (existing != null && pending(existing) == false) {
             // Publication succeeded before a previous process stopped.
@@ -190,6 +249,14 @@ internal class AudioDownload(
         val reference = Addresses.open(item.audio)
         // A rotated signature can resume only with a matching strong ETag and range.
         val hash = digest(reference)
+        if (existing != null && existing.urlHash == COMPLETE_FLAC + hash && pending(existing) == true) {
+            publish(existing)
+            return
+        }
+        if (existing != null && existing.urlHash == COMPLETE_WAV + hash && pending(existing) == true) {
+            publish(compress(item, existing))
+            return
+        }
         val url = if (item.source.startsWith(PATREON)) {
             val resolved = try {
                 Patreon(feedClient).resolve(reference)
@@ -292,7 +359,7 @@ internal class AudioDownload(
                     }
                     if (bytes == 0L || active.total >= 0 && active.total != bytes) throw IOException()
                 }
-                publish(active)
+                publish(compress(item, active))
                 true
             }
         } finally {

@@ -164,6 +164,7 @@ private fun TransferProgress(transfer: Transfer, retry: () -> Unit) {
         Text(stringResource(R.string.queued), style = MaterialTheme.typography.labelMedium)
     } else {
         val done = Formatter.formatShortFileSize(context, transfer.bytes)
+        if (transfer.encoding) Text(stringResource(R.string.encoding_flac), style = MaterialTheme.typography.labelMedium)
         if (transfer.total > 0) {
             val progress = (transfer.bytes.toFloat() / transfer.total).coerceIn(0f, 1f)
             LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
