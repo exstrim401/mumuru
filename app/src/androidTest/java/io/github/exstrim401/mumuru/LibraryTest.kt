@@ -13,6 +13,8 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.hasSetTextAction
 import kotlinx.coroutines.launch
@@ -44,6 +46,29 @@ class LibraryTest {
         compose.onNodeWithText(details).assertDoesNotExist()
     }
 
+    @Test fun queueShowsPreviousCurrentAndUpcomingRecordings() {
+        val context = compose.activity
+        val entries = listOf("First", "Second", "Third").map {
+            Entry(Episode(it, "channel", it, "Author", "", 0, byteArrayOf()),
+                false, 0, null, null, null, null, 10_000L, 0)
+        }
+        val queue = PlaybackQueue(listOf("Second", "Third")) {}
+        queue.started("First")
+        queue.started("Second")
+        compose.runOnUiThread {
+            context.setContent {
+                MaterialTheme { QueueSheet(queue, entries, true, "Second", true, {}) {} }
+            }
+        }
+        for (entry in entries) compose.onNodeWithText(entry.episode.title).assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.queue_current)).assertIsDisplayed()
+        compose.onNodeWithContentDescription(context.getString(R.string.pause)).assertIsDisplayed()
+        compose.onNodeWithContentDescription(context.getString(R.string.queue_remove)).performClick()
+        compose.onNodeWithText("First").assertIsDisplayed()
+        compose.onNodeWithText("Second").assertIsDisplayed()
+        compose.onNodeWithText("Third").assertDoesNotExist()
+    }
+
     @Test fun queueOrderSelectionAndRemovalWithoutAudio() {
         val context = compose.activity
         val entries = listOf("First", "Second").map {
@@ -54,11 +79,13 @@ class LibraryTest {
         var selected: String? = null
         compose.runOnUiThread {
             context.setContent {
-                MaterialTheme { QueueSheet(queue, entries, true, { selected = it.episode.id }) {} }
+                MaterialTheme { QueueSheet(queue, entries, true, null, false, { selected = it.episode.id }) {} }
             }
         }
         fun buttons(id: Int) = compose.onAllNodesWithContentDescription(context.getString(id))
-        buttons(R.string.queue_down)[0].performClick()
+        buttons(R.string.queue_drag)[0].performTouchInput {
+            swipe(center, center.copy(y = center.y + height * 1.8f), durationMillis = 400)
+        }
         compose.runOnIdle { assertEquals(listOf("Second", "First"), queue.ids.value) }
         buttons(R.string.play)[0].performClick()
         compose.runOnIdle { assertEquals("Second", selected) }
@@ -128,6 +155,107 @@ class LibraryTest {
         open("second")
         compose.onNodeWithText(activity.getString(R.string.cancel)).performClick()
         compose.onNodeWithText("https://example.invalid/second?sig=a+b%3D").assertDoesNotExist()
+    }
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    @Test fun nextFollowsManualQueueInPlayerAndSystemControls() {
+        val activity = compose.activity
+        val queue = PlaybackQueue(emptyList()) {}
+        val entry = Entry(Episode("one", "feed", "Sample", "Author", "", 0, byteArrayOf()),
+            false, 0, null, null, null, null, 10000, 0)
+        fun item(id: String) = androidx.media3.common.MediaItem.Builder().setMediaId(id)
+            .setUri("https://example.invalid/$id.mp3").build()
+        val raw = compose.runOnUiThread { ExoPlayer.Builder(activity).build() }
+        val playRequests = mutableListOf<String?>()
+        var buffering = false
+        val silent = object : androidx.media3.common.ForwardingPlayer(raw) {
+            override fun prepare() = Unit
+            override fun play() { playRequests.add(currentMediaItem?.mediaId) }
+        }
+        val controls = compose.runOnUiThread {
+            raw.setMediaItem(item("one"))
+            queue.started("one")
+            QueueSessionPlayer(raw, queue) { id, backwards ->
+                val from = raw.currentMediaItem?.mediaId
+                silent.startQueuedItem(item(id), automatic = false)
+                if (!buffering) queue.started(id, if (backwards) from else null)
+            }
+        }
+        val session = compose.runOnUiThread {
+            androidx.media3.session.MediaSession.Builder(activity, controls).setId("queue-test").build()
+        }
+        val platform = android.media.session.MediaController(activity, session.platformToken)
+        val job = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch {
+            controls.observeQueue()
+        }
+        val next = compose.onNodeWithContentDescription(activity.getString(R.string.next_in_queue))
+        val previous = compose.onNodeWithContentDescription(activity.getString(R.string.previous_recording))
+        fun systemPrevious() = (platform.playbackState?.actions ?: 0L) and
+            android.media.session.PlaybackState.ACTION_SKIP_TO_PREVIOUS != 0L
+        fun systemNext() = (platform.playbackState?.actions ?: 0L) and
+            android.media.session.PlaybackState.ACTION_SKIP_TO_NEXT != 0L
+        try {
+            compose.runOnUiThread { activity.setContent {
+                MaterialTheme { PlayerSheet(controls, entry, false, {}, {}, {}, {}, null, {}, {}, resume = {}) }
+            } }
+            next.assertDoesNotExist()
+            previous.assertDoesNotExist()
+            assertFalse(systemPrevious())
+            assertFalse(systemNext())
+            compose.runOnUiThread { queue.add("two"); queue.add("three") }
+            compose.waitUntil(5000) { systemNext() }
+            next.performScrollTo().assertIsDisplayed()
+            compose.runOnUiThread { queue.move("three", -1) }
+            platform.transportControls.skipToNext()
+            compose.waitUntil(5000) { compose.runOnUiThread { raw.currentMediaItem?.mediaId == "three" } }
+            next.performClick()
+            compose.runOnIdle {
+                assertEquals("two", raw.currentMediaItem?.mediaId)
+                assertEquals(listOf("three", "two"), playRequests)
+                assertEquals(0L, raw.currentPosition)
+                raw.seekTo(12000L)
+            }
+            compose.waitUntil(5000) { !systemNext() }
+            next.assertDoesNotExist()
+            assertTrue(systemPrevious())
+            platform.transportControls.skipToPrevious()
+            compose.waitUntil(5000) { compose.runOnUiThread { raw.currentMediaItem?.mediaId == "three" } }
+            previous.performScrollTo().performClick()
+            compose.waitUntil(5000) { !systemPrevious() }
+            compose.runOnIdle {
+                assertEquals(listOf("three", "two", "three", "one"), playRequests)
+                assertEquals(listOf("three", "two"), queue.ids.value)
+            }
+            previous.assertDoesNotExist()
+            assertTrue(systemNext())
+            compose.runOnUiThread { buffering = true }
+            next.performClick()
+            compose.waitUntil(5000) { systemPrevious() }
+            previous.performScrollTo().performClick()
+            compose.runOnIdle {
+                assertEquals("one", raw.currentMediaItem?.mediaId)
+                assertEquals(listOf("three", "two"), queue.ids.value)
+                buffering = false
+            }
+            next.performClick()
+            compose.waitUntil(5000) { systemPrevious() }
+            compose.runOnUiThread { queue.clear() }
+            compose.waitUntil(5000) { !systemPrevious() && !systemNext() }
+            previous.assertDoesNotExist()
+            next.assertDoesNotExist()
+            compose.runOnIdle {
+                controls.seekToPrevious()
+                assertEquals("three", raw.currentMediaItem?.mediaId)
+                assertEquals(7, playRequests.size)
+            }
+        } finally {
+            compose.runOnUiThread {
+                job.cancel()
+                activity.setContent {}
+                session.release()
+                controls.release()
+            }
+        }
     }
 
     @Test fun systemMediaSessionOpensMumuru() {

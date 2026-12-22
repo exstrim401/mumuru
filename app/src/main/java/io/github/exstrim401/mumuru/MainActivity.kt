@@ -430,8 +430,9 @@ private fun LibraryScreen(model: MumuruModel, theme: Int, showPlayer: Boolean,
             queueSize = queued.size, openQueue = { queueOpen = true },
             resume = { position -> play(active, resumeAt = position) })
     }
-    if (queueOpen) QueueSheet(queue, entries, player != null, {
+    if (queueOpen) QueueSheet(queue, entries, player != null, current, playing, {
         queueOpen = false
+        queue.selectFromQueue(it.episode.id)
         play(it)
     }) { queueOpen = false }
     if (diagnostics) DiagnosticsDialog { diagnostics = false }

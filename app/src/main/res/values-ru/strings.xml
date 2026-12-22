@@ -50,10 +50,14 @@
     <string name="now_playing">Плеер</string>
     <string name="sleep_timer">Таймер сна</string>
     <string name="play_queue">Очередь</string>
+    <string name="queue_previous">Ранее в очереди</string>
+    <string name="queue_current">Текущая запись</string>
+    <string name="queue_up_next">Далее</string>
     <string name="queue_add">Добавить в конец очереди</string>
     <string name="queue_remove">Убрать из очереди</string>
     <string name="queue_clear">Очистить</string>
     <string name="queue_up">Переместить выше</string>
+    <string name="queue_drag">Перетащить для изменения порядка</string>
     <string name="queue_down">Переместить ниже</string>
     <string name="queue_empty">Добавляйте записи из карточек, чтобы слушать их по порядку.</string>
     <string name="sleep_hint">Выберите, через сколько минут приостановить воспроизведение. На паузе отсчёт продолжается.</string>
@@ -109,6 +113,8 @@
     <string name="unfavorite">Убрать из избранного</string>
     <string name="saved_position">Остановились на %1$s</string>
     <string name="open_post">Открыть оригинал публикации</string>
+    <string name="next_in_queue">Следующая запись в очереди</string>
+    <string name="previous_recording">Предыдущая запись</string>
     <string name="open_post_failed">Не удалось открыть публикацию</string>
     <string name="settings">Настройки</string>
     <string name="stream_cache">Кэш воспроизведения</string>

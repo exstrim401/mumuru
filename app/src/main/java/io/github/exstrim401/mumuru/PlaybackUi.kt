@@ -214,6 +214,18 @@ internal fun PlayerSheet(player: Player, entry: Entry, playing: Boolean, play: (
                 favorite: () -> Unit, download: () -> Unit, transfer: Transfer?, cancel: () -> Unit, retry: () -> Unit,
                 fileFormat: SourceAudio? = AudioDiagnostics.sourceFor(entry.episode.id),
                 queueSize: Int = 0, openQueue: () -> Unit = {}, resume: (Long) -> Unit) {
+    var commands by remember(player) { mutableStateOf(player.availableCommands) }
+    val canSkip = commands.contains(Player.COMMAND_SEEK_TO_NEXT)
+    val canGoBack = commands.contains(Player.COMMAND_SEEK_TO_PREVIOUS)
+    DisposableEffect(player) {
+        val listener = object : Player.Listener {
+            override fun onAvailableCommandsChanged(availableCommands: Player.Commands) {
+                commands = availableCommands
+            }
+        }
+        player.addListener(listener)
+        onDispose { player.removeListener(listener) }
+    }
     var diagnostics by rememberSaveable { mutableStateOf(false) }
     if (diagnostics) DiagnosticsDialog { diagnostics = false }
     var timerOpen by rememberSaveable { mutableStateOf(false) }
@@ -286,12 +298,22 @@ internal fun PlayerSheet(player: Player, entry: Entry, playing: Boolean, play: (
                 }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-                SeekButton(false, seekable) { player.seekTo((player.currentPosition - 15_000).coerceAtLeast(0)) }
+                if (canGoBack) IconButton(player::seekToPrevious) {
+                    Icon(Icons.Rounded.SkipPrevious, stringResource(R.string.previous_recording), Modifier.size(32.dp))
+                } else if (canSkip) Spacer(Modifier.width(48.dp))
+                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                    SeekButton(false, seekable) { player.seekTo((player.currentPosition - 15_000).coerceAtLeast(0)) }
+                }
                 FilledIconButton(play, Modifier.size(80.dp), shape = CircleShape) {
                     Icon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                         stringResource(if (playing) R.string.pause else R.string.play), Modifier.size(44.dp))
                 }
-                SeekButton(true, seekable) { player.seekTo((player.currentPosition + 15_000).coerceAtMost(duration)) }
+                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                    SeekButton(true, seekable) { player.seekTo((player.currentPosition + 15_000).coerceAtMost(duration)) }
+                }
+                if (canSkip) IconButton(player::seekToNext) {
+                    Icon(Icons.Rounded.SkipNext, stringResource(R.string.next_in_queue), Modifier.size(32.dp))
+                } else if (canGoBack) Spacer(Modifier.width(48.dp))
             }
             }
             Column(Modifier.fillMaxWidth().testTag("player-details").background(MaterialTheme.colorScheme.surfaceContainerLow)

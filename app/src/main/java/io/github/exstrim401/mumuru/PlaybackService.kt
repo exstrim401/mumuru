@@ -50,6 +50,7 @@ fun Entry.mediaItem(resumePoint: Long = position) = MediaItem.Builder()
 
 class PlaybackService : MediaSessionService(), Player.Listener {
     private lateinit var session: MediaSession
+    private lateinit var player: ExoPlayer
     private val main = Handler(Looper.getMainLooper())
     private val writer = Executors.newSingleThreadExecutor()
     private var startedId: String? = null
@@ -58,13 +59,14 @@ class PlaybackService : MediaSessionService(), Player.Listener {
     private var coverJob: Job? = null
     private val queue by lazy { PlaybackQueue.get(this) }
     private var advanceJob: Job? = null
+    private var pendingBack: Pair<String, String>? = null
     private val audio by lazy { getSystemService(AudioManager::class.java) }
     private val mixer by lazy { UsbMixer(applicationContext) }
     private val preferenceListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
         resetOutput()
     }
     private fun resetOutput() {
-        val player = session.player
+        advanceJob?.cancel()
         player.pause()
         save(player.currentMediaItem, player.currentPosition)
         // Release the old AudioTrack. The next explicit Play negotiates a fresh route.
@@ -76,7 +78,7 @@ class PlaybackService : MediaSessionService(), Player.Listener {
             if (removedDevices.any { it.isUsbOutput() || (it.isSink && isJackType(it.type)) }) resetOutput()
         }
         override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) {
-            if (session.player.currentMediaItem != null && addedDevices.any {
+            if (player.currentMediaItem != null && addedDevices.any {
                     it.isUsbOutput() && prefersPerfect(it.productName.toString()) ||
                         it.isSink && isJackType(it.type) &&
                         audio.jackRoute()?.id == it.id
@@ -85,7 +87,6 @@ class PlaybackService : MediaSessionService(), Player.Listener {
     }
     private val checkpoint = object : Runnable {
         override fun run() {
-            val player = session.player
             save(player.currentMediaItem, player.currentPosition)
             if (player.isPlaying) main.postDelayed(this, 10_000)
         }
@@ -97,7 +98,7 @@ class PlaybackService : MediaSessionService(), Player.Listener {
         setMediaNotificationProvider(DefaultMediaNotificationProvider(this).apply {
             setSmallIcon(R.drawable.ic_mumuru_notification)
         })
-        val player = ExoPlayer.Builder(this, AudioDiagnostics.renderers(this, mixer))
+        player = ExoPlayer.Builder(this, AudioDiagnostics.renderers(this, mixer))
             .setMediaSourceFactory(DefaultMediaSourceFactory(StreamCache.factory(this)))
             .setAudioAttributes(AudioAttributes.DEFAULT, true)
             .setHandleAudioBecomingNoisy(true)
@@ -109,10 +110,15 @@ class PlaybackService : MediaSessionService(), Player.Listener {
                 action = SHOW_PLAYER
                 flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
             }, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        session = MediaSession.Builder(this, player).setSessionActivity(openPlayer).build()
+        val controls = QueueSessionPlayer(player, queue) { id, backwards ->
+            advanceTo(id, automatic = false, backwards = backwards)
+        }
+        session = MediaSession.Builder(this, controls).setSessionActivity(openPlayer).build()
+        scope.launch { controls.observeQueue() }
         player.addListener(this)
         scope.launch {
             sleepTimer.monitor(getSystemService(android.app.AlarmManager::class.java)) {
+                advanceJob?.cancel()
                 player.pause()
                 save(player.currentMediaItem, player.currentPosition)
             }
@@ -126,6 +132,7 @@ class PlaybackService : MediaSessionService(), Player.Listener {
             } ?: return@launch
             // Loading the timeline alone keeps the player idle and does not open the audio source.
             if (!selectionChanged && player.mediaItemCount == 0 && !player.playWhenReady) {
+                queue.restoreHistory(listOf(item.mediaId))
                 player.setMediaItem(item, previous.position.coerceAtLeast(0))
             }
         }
@@ -150,6 +157,7 @@ class PlaybackService : MediaSessionService(), Player.Listener {
 
     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
         advanceJob?.cancel()
+        if (pendingBack?.second != mediaItem?.mediaId) pendingBack = null
         selectionChanged = true
         if (mediaItem == null) sleepTimer.cancel()
         coverJob?.cancel()
@@ -162,7 +170,6 @@ class PlaybackService : MediaSessionService(), Player.Listener {
             val jpeg = withContext(Dispatchers.Default) {
                 ByteArrayOutputStream().apply { cover.compress(Bitmap.CompressFormat.JPEG, 82, this) }.toByteArray()
             }
-            val player = session.player
             if (player.currentMediaItem?.mediaId == id && jpeg.size < 384 * 1024) {
                 val metadata = mediaItem.mediaMetadata.buildUpon()
                     .setArtworkData(jpeg, MediaMetadata.PICTURE_TYPE_FRONT_COVER).build()
@@ -184,10 +191,10 @@ class PlaybackService : MediaSessionService(), Player.Listener {
 
     override fun onIsPlayingChanged(isPlaying: Boolean) {
         main.removeCallbacks(checkpoint)
-        val player = session.player
         if (isPlaying) {
             val id = player.currentMediaItem?.mediaId ?: return
-            queue.remove(id)
+            queue.started(id, pendingBack?.takeIf { it.second == id }?.first)
+            pendingBack = null
             startedId = id
             val duration = player.duration.takeIf { it > 0 }
             val now = System.currentTimeMillis()
@@ -196,9 +203,12 @@ class PlaybackService : MediaSessionService(), Player.Listener {
         } else if (player.playbackState != Player.STATE_ENDED) checkpoint.run()
     }
 
+    override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+        if (!playWhenReady) advanceJob?.cancel()
+    }
+
     override fun onPlaybackStateChanged(playbackState: Int) {
         if (playbackState == Player.STATE_ENDED) {
-            val player = session.player
             val id = startedId
             startedId = null
             if (id != null && id == player.currentMediaItem?.mediaId) {
@@ -206,7 +216,7 @@ class PlaybackService : MediaSessionService(), Player.Listener {
                 val now = System.currentTimeMillis()
                 writer.execute { Library.get(applicationContext).dao().completed(id, now, duration) }
             }
-            val next = queue.ids.value.firstOrNull()
+            val next = queue.nextAfter(id)
             val advance = next != null && id != null && id == player.currentMediaItem?.mediaId &&
                 player.playWhenReady && player.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE
             if (!advance) {
@@ -216,26 +226,32 @@ class PlaybackService : MediaSessionService(), Player.Listener {
             player.stop()
             player.seekTo(0)
             save(player.currentMediaItem, 0)
-            if (advance && next != null) advanceJob = scope.launch {
-                // Keep playWhenReady through the handoff. Pause, sleep and USB removal can revoke it.
-                val resolved = withContext(Dispatchers.IO) {
-                    runCatching {
-                        Library.get(applicationContext).dao().entry(next)?.let { it.mediaItem() to 0L }
-                    }.getOrNull()
-                }
-                if (!player.playWhenReady || player.playbackState != Player.STATE_IDLE ||
-                    player.currentMediaItem?.mediaId != id) return@launch
-                if (resolved == null || queue.ids.value.firstOrNull() != next ||
-                    sleepTimer.deadline.value?.let { sleepTimer.remainingSeconds(it) == 0L } == true) {
-                    player.pause()
-                    return@launch
-                }
-                advanceJob = null
-                player.setMediaItem(resolved.first, resolved.second.coerceAtLeast(0))
-                player.prepare()
-            }
+            if (advance && next != null) advanceTo(next, automatic = true)
         }
         if (playbackState == Player.STATE_ENDED || playbackState == Player.STATE_IDLE) mixer.clear()
+    }
+
+    private fun advanceTo(next: String, automatic: Boolean, backwards: Boolean = false) {
+        val current = player.currentMediaItem?.mediaId ?: return
+        advanceJob?.cancel()
+        advanceJob = scope.launch {
+            val resolved = withContext(Dispatchers.IO) {
+                runCatching {
+                    Library.get(applicationContext).dao().entry(next)?.mediaItem()
+                }.getOrNull()
+            }
+            if (player.currentMediaItem?.mediaId != current) return@launch
+            if (automatic && (!player.playWhenReady || player.playbackState != Player.STATE_IDLE)) return@launch
+            val target = if (backwards) queue.previousBefore(current) else queue.nextAfter(current)
+            if (resolved == null || target != next ||
+                sleepTimer.deadline.value?.let { sleepTimer.remainingSeconds(it) == 0L } == true) {
+                if (automatic) player.pause()
+                return@launch
+            }
+            advanceJob = null
+            pendingBack = if (backwards) current to next else null
+            player.startQueuedItem(resolved, automatic)
+        }
     }
 
     override fun onDestroy() {
@@ -244,8 +260,8 @@ class PlaybackService : MediaSessionService(), Player.Listener {
         audioPreferences().unregisterOnSharedPreferenceChangeListener(preferenceListener)
         audio.unregisterAudioDeviceCallback(devices)
         main.removeCallbacks(checkpoint)
-        session.player.removeListener(this)
-        save(session.player.currentMediaItem, session.player.currentPosition)
+        player.removeListener(this)
+        save(player.currentMediaItem, player.currentPosition)
         session.player.release()
         AudioDiagnostics.clear()
         session.release()
