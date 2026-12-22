@@ -9,5 +9,10 @@ An Android RSS podcast/ASMR listening app.
 - search posts by tags
 - offline downloads
 - bit-perfect USB DAC support
+- integer FLAC decoding at 16, 24 and 32 bits with [libFLAC](https://xiph.org/flac/)
 
 Sadly, not all Patreon creators support RSS feeds, so this app supports signing in to your Patreon account. Warning! That probably violates the TOS.
+
+## Building
+
+Install Android SDK Platform 37, NDK 27.3.13750724 and CMake 3.22.1, then run `./gradlew assembleDebug`.

@@ -39,6 +39,7 @@ internal enum class OutputMode(val label: Int) {
     SYSTEM(R.string.system_mixer),
     UNSUPPORTED(R.string.mixer_unsupported),
     PROCESSING(R.string.mixer_processing),
+    DECODER_16(R.string.mixer_decoder_16),
     TRACK_FAILED(R.string.mixer_track_failed),
     TRACK_MISMATCH(R.string.mixer_track_mismatch),
     REJECTED(R.string.mixer_rejected),

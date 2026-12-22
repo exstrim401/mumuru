@@ -23,12 +23,20 @@ androidComponents.onVariants { variant ->
 android {
     namespace = "io.github.exstrim401.mumuru"
     compileSdk = 37
+    ndkVersion = "27.3.13750724"
+    externalNativeBuild.cmake {
+        path = file("src/main/cpp/CMakeLists.txt")
+        version = "3.22.1"
+    }
     defaultConfig {
         applicationId = "io.github.exstrim401.mumuru"
         minSdk = 34
         targetSdk = 37
         versionCode = 1
         versionName = "0.1.0"
+        externalNativeBuild.cmake {
+            arguments += listOf("-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON", "-DANDROID_STL=none")
+        }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildFeatures { compose = true }

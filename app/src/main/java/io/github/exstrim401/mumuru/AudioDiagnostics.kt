@@ -89,7 +89,7 @@ internal object AudioDiagnostics {
 
     // Observe Media3's own AudioTrack without creating a second playback stream.
     @androidx.annotation.OptIn(UnstableApi::class)
-    fun renderers(context: Context, usb: UsbMixer): DefaultRenderersFactory = object : DefaultRenderersFactory(context) {
+    fun renderers(context: Context, usb: UsbMixer): DefaultRenderersFactory = object : FlacRenderers(context) {
         override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioOutputPlaybackParams: Boolean): AudioSink {
             mixer = WeakReference(usb)
             val delegate = AudioTrackAudioOutputProvider.Builder(context).build()
@@ -168,8 +168,12 @@ internal object AudioDiagnostics {
     fun snapshot(): Snapshot {
         val active = track.get()?.takeIf { it.state == AudioTrack.STATE_INITIALIZED }
         val output = active?.format?.let { audioFormatLabel(encodingName(it.encoding), it.sampleRate, it.channelCount) }
-        return Snapshot(output, active?.routedDevice?.productName?.toString(),
-            mixer.get()?.status(active) ?: OutputMode.SYSTEM, active?.audioFormat)
+        val input = source
+        val currentMode = mixer.get()?.status(active) ?: OutputMode.SYSTEM
+        val mode = if (input?.codec == "audio/flac" && (input.bits ?: 0) > 16 &&
+            active?.audioFormat == AudioFormat.ENCODING_PCM_16BIT && input.channels == 2 &&
+            currentMode == OutputMode.MATCHED) OutputMode.DECODER_16 else currentMode
+        return Snapshot(output, active?.routedDevice?.productName?.toString(), mode, active?.audioFormat)
     }
 }
 
