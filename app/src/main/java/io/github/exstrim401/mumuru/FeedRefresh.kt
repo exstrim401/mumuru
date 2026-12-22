@@ -29,6 +29,7 @@ private fun Post.revision(author: String) = digest(buildString {
         append(field?.length ?: -1).append(':')
         if (field != null) append(field)
     }
+    postUrl?.let { append(it.length).append(':').append(it) }
 })
 
 internal fun retryDeadline(header: String?, now: Long): Long? {
@@ -120,7 +121,7 @@ internal class FeedRefresh(private val db: Library, private val client: OkHttpCl
                 validator = if (next == validator) old.validator else next?.let(Addresses::seal)), false)
             return
         }
-        save(url.toString(), source, parseRss(xml), next, old, rssHash = hash)
+        save(url.toString(), source, parseRss(xml, url.toString()), next, old, rssHash = hash)
     }
 
     private fun save(address: String, source: String, feed: Feed, next: String?, old: Subscription?,
@@ -133,7 +134,7 @@ internal class FeedRefresh(private val db: Library, private val client: OkHttpCl
             val revision = it.revision(feed.title)
             if (previous[id] == revision) return@mapNotNull null
             Episode(id, source, it.title, feed.title, it.body, it.date,
-                sealMedia(it.audio), it.artwork?.let(sealMedia), it.duration, revision)
+                sealMedia(it.audio), it.artwork?.let(sealMedia), it.duration, revision, it.postUrl?.let(sealMedia))
         }
         store(Subscription(source, feed.title, old?.address ?: Addresses.seal(address),
             feed.artwork?.let(Addresses::seal), System.currentTimeMillis(), RSS_PARSER_VERSION,

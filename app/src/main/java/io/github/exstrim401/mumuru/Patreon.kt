@@ -32,6 +32,14 @@ internal fun patreonAddress(request: HttpUrl, page: HttpUrl, currentUser: () -> 
 
 internal fun patreonSource(address: String) = PATREON + digest(address.split(':')[1])
 
+// Direct subscriptions already store the post ID in the encrypted playback reference.
+internal fun patreonPostUrl(reference: String): String? {
+    val parts = reference.split(':', limit = 4)
+    if (parts.size != 4 || parts[0] != "patreon" || !parts[1].matches(numericId)) return null
+    val id = parts[2].removeSuffix(".m3u8")
+    return if (id.matches(numericId)) "$PATREON_HOME/posts/$id" else null
+}
+
 internal fun patreonPostsUrl(campaign: String, viewer: String) = (
     "$POSTS?$POST_FIELDS&filter[campaign_id]=$campaign&filter[contains_exclusive_posts]=true" +
         "&filter[is_draft]=false&filter[include_lives]=true&filter[include_drops]=true" +

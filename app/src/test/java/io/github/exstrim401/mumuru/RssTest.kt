@@ -4,6 +4,29 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class RssTest {
+    @Test fun onlyOpenEpisodePages() {
+        val feed = "https://example.org/private.xml?key=secret"
+        val audio = "https://example.org/file.mp3?sig=private"
+        fun page(link: String) = parseRss("""<rss><channel><title>Test</title>
+            <item><guid>fixture</guid>$link<enclosure url="$audio"/></item>
+            </channel></rss>""", feed).posts.single().postUrl
+        for (url in listOf("https://patreon.com/posts/demo-123?utm_source=rss",
+            "https://www.patreon.com/CreatorName/posts/episode-title-123456789",
+            "https://patreon.com/creator/posts/any-slug", "http://blog.example.org/?p=123#comments",
+            "https://example.net/", "https://example.org/article?author=writer")) {
+            assertEquals(url, page("<link>$url</link>"))
+        }
+        assertEquals("https://example.org/?p=42",
+            postLink("https://example.org/?p=42", audio, "https://example.org/?feed=rss"))
+        assertEquals("https://example.org/post/1",
+            page("""<atom:link rel="alternate" href="https://example.org/post/1"/>"""))
+        assertNull(page(""))
+        for (value in listOf(audio, feed, "https://example.org/private.xml", "https://example.org/post?token=secret",
+            "intent://example.org/post", "https://user:pass@example.org/post")) {
+            assertNull(page("<link>$value</link>"))
+        }
+    }
+
     @Test fun podcastLinksPreserveSignedQueries() {
         val url = "https://example.org:8443/a%2Fb/feed.xml?sig=a+b%3D&x=1&x=2"
         assertEquals(url, feedAddress(url))

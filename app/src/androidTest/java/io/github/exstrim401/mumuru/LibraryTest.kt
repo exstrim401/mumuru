@@ -395,8 +395,13 @@ class LibraryTest {
 
     @Test fun playerControlsAreReachableWithoutStartingAudio() {
         val context = compose.activity
-        val entry = Entry(Episode("demo", "channel", "Sample", "Author", "Description", 0, byteArrayOf()),
+        val entry = Entry(Episode("demo", "patreon:fixture", "Sample", "Author", "Description", 0,
+            Addresses.seal("patreon:123:456.m3u8:/cw/fixture")),
             false, 0, null, null, null, null, 10_000L, 0)
+        val intent = requireNotNull(entry.episode.postIntent())
+        assertEquals("https://www.patreon.com/posts/456", intent.dataString)
+        assertNull(intent.`package`)
+        assertNull(entry.episode.copy(source = "rss").postIntent())
         var liked = false
         var downloaded = false
         val player = compose.runOnUiThread { ExoPlayer.Builder(context).build() }
@@ -416,6 +421,7 @@ class LibraryTest {
                 context.getString(R.string.source_khz, "96"), context.getString(R.string.stereo))
             compose.onNodeWithText(expected.joinToString(" · ")).performScrollTo().assertIsDisplayed()
             control(R.string.play).performScrollTo().assertIsDisplayed()
+            control(R.string.open_post).performScrollTo().assertIsDisplayed()
             control(R.string.favorite).performScrollTo().performClick()
             control(R.string.download).performScrollTo().performClick()
             compose.waitForIdle()

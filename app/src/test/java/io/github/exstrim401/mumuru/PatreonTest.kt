@@ -6,6 +6,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PatreonTest {
+    @Test fun postLinksOnlyUseThePublicPostId() {
+        for (suffix in listOf("", ".m3u8")) {
+            assertEquals("https://www.patreon.com/posts/456",
+                patreonPostUrl("patreon:123:456$suffix:/cw/creator"))
+        }
+        assertNull(patreonPostUrl("patreon:123:456?token=private:/cw/creator"))
+        assertNull(patreonPostUrl("https://example.org/stream.m3u8"))
+    }
+
     @Test fun landingPageUsesSignedInViewer() {
         val page = "$PATREON_HOME/cw/creator?tracking=1".toHttpUrl()
         val url = "$PATREON_HOME/api/cwh_feed/v1?filter%5Bcampaign_id%5D=123".toHttpUrl()

@@ -108,6 +108,8 @@
     <string name="favorite">В избранное</string>
     <string name="unfavorite">Убрать из избранного</string>
     <string name="beginning">С начала</string>
+    <string name="open_post">Открыть оригинал публикации</string>
+    <string name="open_post_failed">Не удалось открыть публикацию</string>
     <string name="settings">Настройки</string>
     <string name="stream_cache">Кэш воспроизведения</string>
     <string name="bytes_unit">Б</string>

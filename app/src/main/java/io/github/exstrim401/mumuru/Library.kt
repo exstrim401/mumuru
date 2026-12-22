@@ -26,7 +26,7 @@ data class Subscription(@PrimaryKey val id: String, val title: String, val addre
 data class Episode(
     @PrimaryKey val id: String, val source: String, val title: String, val author: String,
     val body: String, val published: Long, val audio: ByteArray, val artwork: ByteArray? = null,
-    val rssDuration: Long? = null, val contentHash: String? = null
+    val rssDuration: Long? = null, val contentHash: String? = null, val postUrl: ByteArray? = null
 )
 
 data class EpisodeRevision(val id: String, val contentHash: String?)
@@ -137,11 +137,16 @@ interface LibraryDao {
 }
 
 @Database(entities = [Subscription::class, Episode::class, Listening::class, PartialDownload::class,
-    EpisodeSearch::class, EpisodeTag::class], version = 8, exportSchema = false)
+    EpisodeSearch::class, EpisodeTag::class], version = 9, exportSchema = false)
 abstract class Library : RoomDatabase() {
     abstract fun dao(): LibraryDao
 
     companion object {
+        val addPostUrl = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE Episode ADD COLUMN postUrl BLOB")
+            }
+        }
         val addRevisions = object : Migration(7, 8) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE Episode ADD COLUMN contentHash TEXT")
@@ -197,7 +202,8 @@ abstract class Library : RoomDatabase() {
         @Volatile private var instance: Library? = null
         fun get(context: Context) = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(context.applicationContext, Library::class.java, "library.db")
-                .addMigrations(addArtwork, addParserVersion, addDownloads, addHistory, addRefresh, addSearch, addRevisions)
+                .addMigrations(addArtwork, addParserVersion, addDownloads, addHistory, addRefresh, addSearch,
+                    addRevisions, addPostUrl)
                 .build().also { instance = it }
         }
     }

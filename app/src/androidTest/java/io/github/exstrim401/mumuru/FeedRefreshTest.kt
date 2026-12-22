@@ -12,6 +12,37 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class FeedRefreshTest {
+    @Test fun parserUpgradeBackfillsCreatorPostEvenWhenRssIsUnchanged() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val db = Room.inMemoryDatabaseBuilder(context, Library::class.java).build()
+        val url = "https://example.invalid/private.xml"
+        val id = digest(url)
+        val xml = """<rss><channel><title>Test</title><item><guid>one</guid>
+            <link>https://www.patreon.com/CreatorName/posts/episode-title-123456789</link>
+            <enclosure url="https://example.invalid/audio.mp3"/></item></channel></rss>"""
+        val client = OkHttpClient.Builder().addInterceptor {
+            assertNull(it.request().header("If-None-Match"))
+            Response.Builder().request(it.request()).protocol(Protocol.HTTP_1_1).message("fixture")
+                .code(200).body(xml.toResponseBody()).build()
+        }.build()
+        try {
+            val dao = db.dao()
+            dao.save(Subscription(id, "Test", Addresses.seal(url), refreshed = System.currentTimeMillis(),
+                parserVersion = 4, rssHash = digest(xml), validator = Addresses.seal("Eold")))
+            val item = digest(id + "one")
+            dao.save(listOf(Episode(item, id, "Test", "Test", "", 0, Addresses.seal("https://example.invalid/audio.mp3"))))
+            dao.initialize(listOf(Listening(item, true, 42000)))
+            assertTrue(FeedRefresh(db, client).sync(id, automatic = true))
+            val entry = dao.entries().first().single()
+            assertEquals("https://www.patreon.com/CreatorName/posts/episode-title-123456789",
+                entry.episode.postIntent()?.dataString)
+            assertTrue(entry.favorite)
+            assertEquals(42000L, entry.position)
+        } finally {
+            db.close()
+        }
+    }
+
     @Test fun importedMediaAndLegacyAddressesRemainIndependentlyReadable() {
         val url = "https://example.invalid/media"
         val legacy = Addresses.seal(url)
@@ -62,19 +93,21 @@ class FeedRefreshTest {
             original.dao().initialize(listOf(Listening("id", true, 100)))
             original.close()
             context.openOrCreateDatabase(name, 0, null).use {
+                it.execSQL("ALTER TABLE Episode DROP COLUMN postUrl")
                 it.execSQL("ALTER TABLE Episode DROP COLUMN contentHash")
                 it.execSQL("ALTER TABLE Subscription DROP COLUMN rssHash")
                 it.execSQL("ALTER TABLE Subscription DROP COLUMN fullRefresh")
                 it.version = 7
             }
             val upgraded = Room.databaseBuilder(context, Library::class.java, name)
-                .addMigrations(Library.addRevisions).build()
+                .addMigrations(Library.addRevisions, Library.addPostUrl).build()
             try {
                 val entry = requireNotNull(runBlocking { upgraded.dao().entry("id") })
                 assertTrue(entry.favorite)
                 assertEquals(100L, entry.position)
                 assertArrayEquals(byteArrayOf(2), entry.episode.audio)
                 assertNull(entry.episode.contentHash)
+                assertNull(entry.episode.postUrl)
                 assertNull(requireNotNull(upgraded.dao().feed("feed")).rssHash)
             } finally {
                 upgraded.close()
@@ -171,7 +204,7 @@ class FeedRefreshTest {
         val audio = "https://example.invalid/$marker.mp3"
         val art = "https://example.invalid/$marker.jpg"
         val xml = """<rss><channel><title>Fixture</title><image><url>$art</url></image>
-            <item><guid>$marker</guid><title>Test</title><enclosure url="$audio"/>
+            <item><guid>$marker</guid><title>Test</title><link>https://example.invalid/posts/$marker</link><enclosure url="$audio"/>
             <image><url>$art</url></image></item></channel></rss>"""
         val client = OkHttpClient.Builder().addInterceptor {
             Response.Builder().request(it.request()).protocol(Protocol.HTTP_1_1).message("fixture")
@@ -184,6 +217,12 @@ class FeedRefreshTest {
             assertTrue(Addresses.open(feed.address) == url)
             assertTrue(Addresses.open(requireNotNull(feed.validator)).contains(marker))
             assertTrue(Addresses.open(entry.episode.audio) == audio)
+            val intent = requireNotNull(entry.episode.postIntent())
+            assertEquals(android.content.Intent.ACTION_VIEW, intent.action)
+            assertNull(intent.`package`)
+            assertNull(intent.component)
+            assertNull(intent.extras)
+            assertEquals("https://example.invalid/posts/$marker", intent.dataString)
             assertTrue(Addresses.open(requireNotNull(entry.episode.artwork)) == art)
             assertTrue(Addresses.open(requireNotNull(entry.feedArtwork)) == art)
             val item = entry.mediaItem()

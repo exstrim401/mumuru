@@ -8,11 +8,11 @@ import java.text.Normalizer
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 
-const val RSS_PARSER_VERSION = 3
+const val RSS_PARSER_VERSION = 5
 
 data class Feed(val title: String, val posts: List<Post>, val artwork: String?)
 data class Post(val identity: String, val title: String, val body: String, val date: Long,
-                val audio: String, val artwork: String?, val duration: Long?)
+                val audio: String, val artwork: String?, val duration: Long?, val postUrl: String? = null)
 
 internal fun durationMillis(value: String): Long? {
     val fields = value.trim().split(':')
@@ -44,9 +44,11 @@ private fun Element.artwork(): String? {
     }
 }
 
-fun httpsUrl(value: String) = value.trim().toHttpUrlOrNull()?.takeIf {
-    it.isHttps && it.username.isEmpty() && it.password.isEmpty()
+internal fun webUrl(value: String) = value.trim().toHttpUrlOrNull()?.takeIf {
+    it.username.isEmpty() && it.password.isEmpty()
 }
+
+fun httpsUrl(value: String) = webUrl(value)?.takeIf { it.isHttps }
 
 internal fun feedAddress(raw: String): String? {
     val text = raw.trim()
@@ -81,7 +83,21 @@ private fun Element.descriptionText(): String {
         .replace(Regex("""[ \t]*\n[ \t]*"""), "\n").replace(Regex("\n{3,}"), "\n\n").trim()
 }
 
-fun parseRss(xml: String): Feed {
+private val privateQuery = Regex("(?i)token|signature|secret|password|credential|api[_-]?key|(?:^|[_-])auth(?:$|[_-])|^sig$|^key$")
+
+internal fun postLink(value: String, audio: String, feed: String?): String? {
+    val link = webUrl(value) ?: return null
+    for (other in listOfNotNull(httpsUrl(audio), feed?.let(::httpsUrl))) {
+        if (link.host == other.host && link.encodedPath == other.encodedPath &&
+            (link.query == null || other.queryParameterNames.all {
+                link.queryParameterValues(it).containsAll(other.queryParameterValues(it))
+            })) return null
+    }
+    if (link.queryParameterNames.any { privateQuery.containsMatchIn(it) }) return null
+    return link.toString()
+}
+
+fun parseRss(xml: String, feedUrl: String? = null): Feed {
     val root = Jsoup.parse(xml, "", Parser.xmlParser())
     val channel = requireNotNull(root.selectFirst("rss > channel"))
     val title = channel.children().first { it.tagName() == "title" }.text()
@@ -102,8 +118,16 @@ fun parseRss(xml: String): Feed {
         val body = listOf("content:encoded", "description", "itunes:summary").firstNotNullOfOrNull { name ->
             item.children().firstOrNull { it.tagName() == name }?.descriptionText()?.takeIf { it.isNotBlank() }
         }.orEmpty()
+        val page = item.children().firstNotNullOfOrNull { child ->
+            when (child.tagName()) {
+                "link" -> postLink(child.text(), url, feedUrl)
+                "atom:link" -> if (child.attr("rel") == "alternate")
+                    postLink(child.attr("href"), url, feedUrl) else null
+                else -> null
+            }
+        }
         Post(identity, field("title").ifBlank { title }, body, date, url, item.artwork(),
-            durationMillis(field("itunes:duration")))
+            durationMillis(field("itunes:duration")), page)
     }
     return Feed(title, posts, channel.artwork())
 }

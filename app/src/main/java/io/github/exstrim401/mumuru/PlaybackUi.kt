@@ -1,7 +1,11 @@
 package io.github.exstrim401.mumuru
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
 import android.text.format.DateUtils
 import android.text.format.Formatter
+import android.widget.Toast
+import androidx.core.net.toUri
 import androidx.core.content.edit
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
@@ -28,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import androidx.media3.common.Player
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.DateFormat
 import java.util.Date
@@ -290,14 +295,14 @@ internal fun PlayerSheet(player: Player, entry: Entry, playing: Boolean, play: (
                 .padding(start = 24.dp, end = 24.dp, top = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(restart) {
+                TextButton(restart, Modifier.weight(1f).wrapContentWidth(Alignment.Start)) {
                     Row(verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(ButtonDefaults.IconSpacing)) {
                         Icon(Icons.Rounded.RestartAlt, null, Modifier.size(24.dp))
-                        Text(stringResource(R.string.beginning), maxLines = 1)
+                        Text(stringResource(R.string.beginning), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
-                Spacer(Modifier.weight(1f))
+                OpenPostButton(entry.episode)
                 EpisodeActions(entry, transfer, favorite, download, cancel)
             }
             if (transfer != null && entry.local == null) TransferProgress(transfer, retry)
@@ -316,6 +321,47 @@ internal fun PlayerSheet(player: Player, entry: Entry, playing: Boolean, play: (
             }
         }
         }
+    }
+}
+
+internal fun Episode.postIntent(): Intent? {
+    val page = when {
+        source.startsWith(PATREON) -> patreonPostUrl(Addresses.open(audio))
+        postUrl != null -> Addresses.open(postUrl)
+        else -> null
+    } ?: return null
+    val url = webUrl(page) ?: return null
+    return Intent(Intent.ACTION_VIEW, url.toString().toUri()).addCategory(Intent.CATEGORY_BROWSABLE)
+}
+
+@Composable
+private fun OpenPostButton(episode: Episode) {
+    if (episode.postUrl == null && !episode.source.startsWith(PATREON)) return
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var opening by remember(episode.id) { mutableStateOf(false) }
+    IconButton(enabled = !opening, onClick = {
+        opening = true
+        scope.launch {
+            try {
+                val intent = withContext(Dispatchers.IO) { runCatching { episode.postIntent() }.getOrNull() }
+                if (intent != null) {
+                    try {
+                        context.startActivity(intent)
+                        return@launch
+                    } catch (_: ActivityNotFoundException) {
+                        // No installed app handles this link.
+                    } catch (_: SecurityException) {
+                        // The system blocked the handler.
+                    }
+                }
+                Toast.makeText(context, R.string.open_post_failed, Toast.LENGTH_SHORT).show()
+            } finally {
+                opening = false
+            }
+        }
+    }) {
+        Icon(Icons.Rounded.OpenInNew, stringResource(R.string.open_post))
     }
 }
 
