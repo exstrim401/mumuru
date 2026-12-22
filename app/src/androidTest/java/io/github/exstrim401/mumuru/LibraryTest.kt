@@ -312,6 +312,28 @@ class LibraryTest {
         compose.onNodeWithText("−01:30").assertIsDisplayed()
     }
 
+    @Test fun aacBadgeKeepsRateAndChannelsWhenBitrateArrives() {
+        val context = compose.activity
+        val initial = SourceAudio(null, "audio/mp4a-latm", -1, 48000, 2, -1, streaming = true)
+        val partial = initial.copy(sampleRate = -1, channels = -1)
+        val rate = context.getString(R.string.source_khz, "48")
+        val stereo = context.getString(R.string.stereo)
+        val bitrate = context.getString(R.string.source_bitrate, 192)
+        val state = SourceAudioState()
+        compose.runOnUiThread {
+            state.updateSource("first", initial)
+            context.setContent { FormatBadge(state.source, AudioDiagnostics.Snapshot()) {} }
+        }
+        compose.onNodeWithText("AAC · $rate · $stereo").assertIsDisplayed()
+        compose.runOnIdle {
+            state.updateSource("first", partial)
+            state.measured = 192000
+        }
+        compose.onNodeWithText("AAC · $bitrate · $rate · $stereo").assertIsDisplayed()
+        compose.runOnIdle { state.updateSource("second", partial) }
+        compose.onNodeWithText("AAC").assertIsDisplayed()
+    }
+
     @Test fun bitPerfectBadgeKeepsSourceFormatWhenRouteChanges() {
         val context = compose.activity
         val matched = androidx.compose.runtime.mutableStateOf(false)

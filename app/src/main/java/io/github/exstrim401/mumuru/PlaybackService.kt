@@ -124,15 +124,17 @@ class PlaybackService : MediaSessionService(), Player.Listener {
 
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     override fun onEvents(player: Player, events: Player.Events) {
-        val format = player.currentTracks.groups.firstNotNullOfOrNull { group ->
+        val streaming = player.currentMediaItem?.localConfiguration?.uri?.scheme == "mumuru"
+        fun androidx.media3.common.Format.source() = SourceAudio(containerMimeType, sampleMimeType,
+            pcmEncoding, sampleRate, channelCount, averageBitrate, streaming)
+        val track = player.currentTracks.groups.firstNotNullOfOrNull { group ->
             if (group.type != androidx.media3.common.C.TRACK_TYPE_AUDIO) null
             else (0 until group.length).firstOrNull { group.isTrackSelected(it) }?.let { group.getTrackFormat(it) }
-        } ?: (player as ExoPlayer).audioFormat
-        AudioDiagnostics.updateSource(player.currentMediaItem?.mediaId, format?.let {
-            SourceAudio(it.containerMimeType, it.sampleMimeType, it.pcmEncoding, it.sampleRate,
-                it.channelCount, it.averageBitrate,
-                streaming = player.currentMediaItem?.localConfiguration?.uri?.scheme == "mumuru")
-        })
+        }?.source()
+        val input = (player as ExoPlayer).audioFormat?.takeUnless {
+            events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)
+        }?.source()
+        AudioDiagnostics.updateSource(player.currentMediaItem?.mediaId, track?.withAacDetails(input) ?: input)
     }
 
     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {

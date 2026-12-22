@@ -13,6 +13,18 @@ internal data class SourceAudio(
     val sampleRate: Int, val channels: Int, val averageBitrate: Int, val streaming: Boolean = false,
     val currentBitrate: Int = 0
 ) {
+    val isAac get() = codec == "audio/mp4a-latm" || codec == "audio/aac"
+
+    // HLS track metadata may omit fields that were already reported by the decoder input.
+    fun withAacDetails(other: SourceAudio?): SourceAudio {
+        if (!isAac || other?.isAac != true) return this
+        return copy(
+            sampleRate = if (sampleRate > 0) sampleRate else other.sampleRate,
+            channels = if (channels > 0) channels else other.channels,
+            averageBitrate = if (averageBitrate > 0) averageBitrate else other.averageBitrate
+        )
+    }
+
     val name: String? get() {
         val audio = when (codec) {
             "audio/mpeg" -> "MP3"

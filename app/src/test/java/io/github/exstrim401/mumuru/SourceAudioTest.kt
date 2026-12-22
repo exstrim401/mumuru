@@ -6,6 +6,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SourceAudioTest {
+    @Test fun aacDetailsFillOnlyUnknownFields() {
+        val input = SourceAudio(null, "audio/mp4a-latm", -1, 48000, 2, -1, streaming = true)
+        val measured = input.copy(sampleRate = -1, channels = -1, currentBitrate = 192000)
+        assertEquals(input.copy(currentBitrate = 192000), measured.withAacDetails(input))
+        val changed = input.copy(sampleRate = 44100, channels = 1)
+        assertEquals(changed, changed.withAacDetails(input))
+        assertEquals(measured, measured.withAacDetails(input.copy(codec = "audio/raw")))
+    }
+
     @Test fun jackDoesNotIncludeUsbBluetoothOrSpeakers() {
         assertTrue(isJackType(AudioDeviceInfo.TYPE_WIRED_HEADPHONES))
         assertTrue(isJackType(AudioDeviceInfo.TYPE_WIRED_HEADSET))
