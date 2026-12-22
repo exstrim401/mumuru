@@ -5,7 +5,9 @@ import androidx.work.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.time.ZonedDateTime
@@ -14,8 +16,20 @@ import java.util.concurrent.TimeUnit
 
 internal val feedClient = OkHttpClient.Builder().followSslRedirects(false)
     .callTimeout(60, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).build()
-private val syncLock = Mutex()
+// Share limits across foreground refresh and WorkManager. Keep Patreon sequential.
+private val requests = Semaphore(3)
+private val rssLocks = Array(64) { Mutex() }
+private val patreonLock = Mutex()
+private fun syncLock(id: String) = if (id.startsWith(PATREON)) patreonLock else rssLocks[id.hashCode().mod(rssLocks.size)]
 internal class HttpFailure(val code: Int, val deadline: Long?) : Exception()
+
+private fun Post.revision(author: String) = digest(buildString {
+    // Length prefixes distinguish nulls, embedded delimiters and empty fields.
+    for (field in listOf(author, title, body, date.toString(), audio, artwork, duration?.toString())) {
+        append(field?.length ?: -1).append(':')
+        if (field != null) append(field)
+    }
+})
 
 internal fun retryDeadline(header: String?, now: Long): Long? {
     if (header == null) return null
@@ -27,18 +41,34 @@ internal fun retryDeadline(header: String?, now: Long): Long? {
     }.getOrNull()
 }
 
-internal class FeedRefresh(private val db: Library, private val client: OkHttpClient = feedClient) {
+internal class FeedRefresh(private val db: Library, private val client: OkHttpClient = feedClient,
+                           private val patreon: Patreon = Patreon(client)) {
     private val dao = db.dao()
 
-    suspend fun add(raw: String) = syncLock.withLock { fetch(raw, null) }
+    suspend fun add(raw: String) {
+        val id = if (raw.startsWith(PATREON)) patreonSource(raw) else digest(requireNotNull(httpsUrl(raw)).toString())
+        syncLock(id).withLock { requests.withPermit { fetch(raw, null) } }
+    }
 
-    suspend fun sync(id: String, automatic: Boolean = false): Boolean = syncLock.withLock {
-        val old = dao.feed(id) ?: return@withLock true
+    suspend fun syncAll(feeds: List<Subscription>, automatic: Boolean = false,
+                        enabled: () -> Boolean = { true }): List<Subscription> = coroutineScope {
+        feeds.map { feed ->
+            async(Dispatchers.IO) {
+                if (sync(feed.id, automatic, enabled)) null else feed
+            }
+        }.awaitAll().filterNotNull()
+    }
+
+    suspend fun sync(id: String, automatic: Boolean = false, enabled: () -> Boolean = { true }): Boolean =
+        syncLock(id).withLock { requests.withPermit { !enabled() || syncOne(id, automatic) } }
+
+    private fun syncOne(id: String, automatic: Boolean): Boolean {
+        val old = dao.feed(id) ?: return true
         val now = System.currentTimeMillis()
-        if ((old.retryAfter ?: 0) > now) return@withLock false
+        if ((old.retryAfter ?: 0) > now) return false
         if (automatic && old.parserVersion == RSS_PARSER_VERSION && old.failure == null &&
-            now - (old.refreshed ?: 0) < 15 * 60_000L) return@withLock true
-        try {
+            now - (old.refreshed ?: 0) < 15 * 60_000L) return true
+        return try {
             fetch(Addresses.open(old.address), old)
             true
         } catch (e: CancellationException) {
@@ -52,7 +82,17 @@ internal class FeedRefresh(private val db: Library, private val client: OkHttpCl
 
     private fun fetch(raw: String, old: Subscription?) {
         if (raw.startsWith(PATREON)) {
-            save(raw, patreonSource(raw), Patreon(client).feed(raw), null, old == null)
+            val source = patreonSource(raw)
+            val now = System.currentTimeMillis()
+            val lastFull = old?.fullRefresh
+            val incremental = lastFull != null && old.parserVersion == RSS_PARSER_VERSION &&
+                now - lastFull in 0 until TimeUnit.DAYS.toMillis(1)
+            val known = if (incremental) dao.revisions(source).mapTo(hashSetOf()) { it.id } else emptySet()
+            val feed = patreon.feed(raw) { page ->
+                incremental && page.title == old?.title && page.posts.isNotEmpty() &&
+                    page.posts.all { digest(source + it.identity) in known }
+            }
+            save(raw, source, feed, null, old, fullRefresh = if (incremental) lastFull else now)
             return
         }
         val url = requireNotNull(httpsUrl(raw))
@@ -62,7 +102,7 @@ internal class FeedRefresh(private val db: Library, private val client: OkHttpCl
         if (validator != null) {
             request.header(if (validator.startsWith("E")) "If-None-Match" else "If-Modified-Since", validator.drop(1))
         }
-        val (feed, next) = client.newCall(request.build()).execute().use {
+        val (xml, next) = client.newCall(request.build()).execute().use {
             if (it.code == 304 && old != null && validator != null) {
                 store(old.copy(refreshed = System.currentTimeMillis(), failure = null, retryAfter = null), false)
                 return
@@ -72,20 +112,32 @@ internal class FeedRefresh(private val db: Library, private val client: OkHttpCl
             require(!stream.request(16L * 1024 * 1024 + 1))
             val tag = it.header("ETag")?.let { value -> "E$value" }
                 ?: it.header("Last-Modified")?.let { value -> "D$value" }
-            parseRss(stream.readUtf8().removePrefix("\uFEFF")) to tag
+            stream.readUtf8().removePrefix("\uFEFF") to tag
         }
-        save(url.toString(), source, feed, next, old == null)
+        val hash = digest(xml)
+        if (old?.parserVersion == RSS_PARSER_VERSION && old.rssHash == hash) {
+            store(old.copy(refreshed = System.currentTimeMillis(), failure = null, retryAfter = null,
+                validator = if (next == validator) old.validator else next?.let(Addresses::seal)), false)
+            return
+        }
+        save(url.toString(), source, parseRss(xml), next, old, rssHash = hash)
     }
 
-    private fun save(address: String, source: String, feed: Feed, next: String?, adding: Boolean) {
+    private fun save(address: String, source: String, feed: Feed, next: String?, old: Subscription?,
+                     rssHash: String? = null, fullRefresh: Long? = null) {
         require(feed.posts.isNotEmpty())
-        val rows = feed.posts.map {
-            Episode(digest(source + it.identity), source, it.title, feed.title, it.body, it.date,
-                Addresses.seal(it.audio), it.artwork?.let(Addresses::seal), it.duration)
+        val previous = dao.revisions(source).associate { it.id to it.contentHash }
+        val sealMedia by lazy(LazyThreadSafetyMode.NONE) { Addresses.mediaBatch() }
+        val rows = feed.posts.associateBy { it.identity }.values.mapNotNull {
+            val id = digest(source + it.identity)
+            val revision = it.revision(feed.title)
+            if (previous[id] == revision) return@mapNotNull null
+            Episode(id, source, it.title, feed.title, it.body, it.date,
+                sealMedia(it.audio), it.artwork?.let(sealMedia), it.duration, revision)
         }
-        store(Subscription(source, feed.title, Addresses.seal(address),
+        store(Subscription(source, feed.title, old?.address ?: Addresses.seal(address),
             feed.artwork?.let(Addresses::seal), System.currentTimeMillis(), RSS_PARSER_VERSION,
-            next?.let(Addresses::seal)), adding, rows)
+            next?.let(Addresses::seal), rssHash = rssHash, fullRefresh = fullRefresh), old == null, rows)
     }
 
     private fun store(feed: Subscription, adding: Boolean, rows: List<Episode> = emptyList()) {
@@ -109,13 +161,9 @@ class FeedWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val db = Library.get(applicationContext)
         val refresh = FeedRefresh(db)
-        var failed = false
-        for (feed in db.dao().feeds().first()) {
-            ensureActive()
-            if (applicationContext.syncHours() == 0) return@withContext Result.success()
-            if (!refresh.sync(feed.id, automatic = true)) failed = true
-        }
-        if (failed && runAttemptCount < 3) Result.retry() else Result.success()
+        val failed = refresh.syncAll(db.dao().feeds().first(), automatic = true) { applicationContext.syncHours() != 0 }
+        if (failed.isNotEmpty() && runAttemptCount < 3 && applicationContext.syncHours() != 0)
+            Result.retry() else Result.success()
     }
 
     companion object {

@@ -86,7 +86,7 @@ internal class PatreonPage(json: JSONObject, campaign: String) {
     }
 }
 
-internal class Patreon(client: OkHttpClient) {
+internal class Patreon(client: OkHttpClient, private val cookiesFor: (HttpUrl) -> String? = ::patreonCookies) {
     // Never forward WebView cookies through a redirect or a server-supplied pagination URL.
     private val api = client.newBuilder().followRedirects(false).build()
 
@@ -100,7 +100,7 @@ internal class Patreon(client: OkHttpClient) {
 
     private fun request(url: HttpUrl, page: String): JSONObject {
         require(url.isHttps && url.host == "www.patreon.com" && url.port == 443)
-        val cookies = requireNotNull(patreonCookies(url))
+        val cookies = requireNotNull(cookiesFor(url))
         val get = Request.Builder().url(url)
             .header("Cookie", cookies).header("Referer", PATREON_HOME + page)
             .header("Content-Type", "application/vnd.api+json").header("Accept", "*/*").build()
@@ -112,7 +112,7 @@ internal class Patreon(client: OkHttpClient) {
         }
     }
 
-    fun feed(address: String): Feed {
+    fun feed(address: String, stopAfter: (PatreonPage) -> Boolean = { false }): Feed {
         val (_, campaign, viewer, page) = address.split(':', limit = 4)
         val url = patreonPostsUrl(campaign, viewer)
         val first = load(url, page, campaign)
@@ -124,6 +124,8 @@ internal class Patreon(client: OkHttpClient) {
                 val extension = if (post.audio.toHttpUrl().encodedPath.endsWith(".m3u8")) ".m3u8" else ""
                 posts.add(post.copy(audio = "$PATREON$campaign:${post.identity}$extension:$page"))
             }
+            // Include the overlapping page so recent edits are still picked up.
+            if (stopAfter(current)) break
             val next = current.next ?: break
             if (!seen.add(next)) break
             current = load(next, page, campaign)

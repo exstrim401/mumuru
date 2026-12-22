@@ -13,19 +13,23 @@ import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
 
 @Entity
 data class Subscription(@PrimaryKey val id: String, val title: String, val address: ByteArray,
                         val artwork: ByteArray? = null, val refreshed: Long? = null,
                         val parserVersion: Int? = null, val validator: ByteArray? = null,
-                        val failure: Int? = null, val retryAfter: Long? = null)
+                        val failure: Int? = null, val retryAfter: Long? = null,
+                        val rssHash: String? = null, val fullRefresh: Long? = null)
 
 @Entity(indices = [Index("source")])
 data class Episode(
     @PrimaryKey val id: String, val source: String, val title: String, val author: String,
     val body: String, val published: Long, val audio: ByteArray, val artwork: ByteArray? = null,
-    val rssDuration: Long? = null
+    val rssDuration: Long? = null, val contentHash: String? = null
 )
+
+data class EpisodeRevision(val id: String, val contentHash: String?)
 
 @Entity
 data class Listening(
@@ -57,6 +61,8 @@ interface LibraryDao {
     fun feeds(): Flow<List<Subscription>>
     @Query("SELECT * FROM Subscription WHERE id = :id")
     fun feed(id: String): Subscription?
+    @Query("SELECT id, contentHash FROM Episode WHERE source = :source")
+    fun revisions(source: String): List<EpisodeRevision>
     @Query("DELETE FROM Subscription WHERE id = :id")
     fun unsubscribe(id: String)
 
@@ -131,11 +137,18 @@ interface LibraryDao {
 }
 
 @Database(entities = [Subscription::class, Episode::class, Listening::class, PartialDownload::class,
-    EpisodeSearch::class, EpisodeTag::class], version = 7, exportSchema = false)
+    EpisodeSearch::class, EpisodeTag::class], version = 8, exportSchema = false)
 abstract class Library : RoomDatabase() {
     abstract fun dao(): LibraryDao
 
     companion object {
+        val addRevisions = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE Episode ADD COLUMN contentHash TEXT")
+                db.execSQL("ALTER TABLE Subscription ADD COLUMN rssHash TEXT")
+                db.execSQL("ALTER TABLE Subscription ADD COLUMN fullRefresh INTEGER")
+            }
+        }
         private val addSearch = object : Migration(6, 7) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("""CREATE VIRTUAL TABLE IF NOT EXISTS `EpisodeSearch` USING FTS4(
@@ -184,17 +197,22 @@ abstract class Library : RoomDatabase() {
         @Volatile private var instance: Library? = null
         fun get(context: Context) = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(context.applicationContext, Library::class.java, "library.db")
-                .addMigrations(addArtwork, addParserVersion, addDownloads, addHistory, addRefresh, addSearch)
+                .addMigrations(addArtwork, addParserVersion, addDownloads, addHistory, addRefresh, addSearch, addRevisions)
                 .build().also { instance = it }
         }
     }
 }
 
 fun digest(value: String): String = MessageDigest.getInstance("SHA-256")
-    .digest(value.toByteArray()).joinToString("") { "%02x".format(it) }
+    .digest(value.toByteArray()).toHexString()
 
 object Addresses {
     private const val alias = "mumuru.urls"
+    private const val IV_BYTES = 12
+    private const val TAG_BYTES = 16
+    private const val KEY_BYTES = 32
+    private const val WRAPPED_BYTES = IV_BYTES + KEY_BYTES + TAG_BYTES
+    private val batchHeader = "MumuruMedia1".toByteArray()
     private val key by lazy {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         store.getKey(alias, null) as? SecretKey ?: KeyGenerator.getInstance("AES", "AndroidKeyStore").run {
@@ -203,12 +221,49 @@ object Addresses {
             generateKey()
         }
     }
-    fun seal(value: String): ByteArray = Cipher.getInstance("AES/GCM/NoPadding").run {
-        init(Cipher.ENCRYPT_MODE, key)
-        iv + doFinal(value.toByteArray())
+    private fun encrypt(secret: SecretKey, data: ByteArray, aad: ByteArray? = null): ByteArray =
+        Cipher.getInstance("AES/GCM/NoPadding").run {
+            init(Cipher.ENCRYPT_MODE, secret)
+            if (aad != null) updateAAD(aad)
+            check(iv.size == IV_BYTES)
+            iv + doFinal(data)
+        }
+
+    private fun decrypt(secret: SecretKey, bytes: ByteArray, offset: Int, length: Int,
+                        aad: ByteArray? = null): ByteArray = Cipher.getInstance("AES/GCM/NoPadding").run {
+        require(length >= IV_BYTES + TAG_BYTES)
+        init(Cipher.DECRYPT_MODE, secret, GCMParameterSpec(TAG_BYTES * 8, bytes, offset, IV_BYTES))
+        if (aad != null) updateAAD(aad)
+        doFinal(bytes, offset + IV_BYTES, length - IV_BYTES)
     }
-    fun open(bytes: ByteArray): String = Cipher.getInstance("AES/GCM/NoPadding").run {
-        init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, bytes, 0, 12))
-        doFinal(bytes, 12, bytes.size - 12).decodeToString()
+
+    fun seal(value: String) = encrypt(key, value.toByteArray())
+
+    // Wrap one fresh data key per import. Each URL has its own random IV and
+    // carries the wrapped key so it remains readable after unsubscribe or refresh.
+    internal fun mediaBatch(): (String) -> ByteArray {
+        val dataKey = KeyGenerator.getInstance("AES").apply { init(KEY_BYTES * 8) }.generateKey()
+        val raw = dataKey.encoded
+        val wrapped = try {
+            encrypt(key, raw, batchHeader)
+        } finally {
+            raw.fill(0)
+        }
+        val prefix = batchHeader + wrapped
+        return { value -> prefix + encrypt(dataKey, value.toByteArray()) }
+    }
+
+    fun open(bytes: ByteArray): String {
+        if (bytes.size < batchHeader.size || !batchHeader.indices.all { bytes[it] == batchHeader[it] }) {
+            return decrypt(key, bytes, 0, bytes.size).decodeToString()
+        }
+        val offset = batchHeader.size + WRAPPED_BYTES
+        require(bytes.size >= offset + IV_BYTES + TAG_BYTES)
+        val raw = decrypt(key, bytes, batchHeader.size, WRAPPED_BYTES, batchHeader)
+        return try {
+            decrypt(SecretKeySpec(raw, "AES"), bytes, offset, bytes.size - offset).decodeToString()
+        } finally {
+            raw.fill(0)
+        }
     }
 }

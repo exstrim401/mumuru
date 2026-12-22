@@ -47,19 +47,19 @@ class MumuruModel(app: Application) : AndroidViewModel(app) {
                 it.parserVersion != RSS_PARSER_VERSION || it.refreshed == null ||
                     System.currentTimeMillis() - it.refreshed >= 15 * 60_000L
             }
-            if (stale.isNotEmpty()) sync(stale)
+            if (stale.isNotEmpty()) sync(stale, automatic = true)
         }
     }
 
     fun toggle(id: String) = viewModelScope.launch { db.dao().toggle(id) }
 
-    fun sync(addresses: List<Subscription>, add: String? = null) {
+    fun sync(addresses: List<Subscription>, add: String? = null, automatic: Boolean = false) {
         if (!busy.compareAndSet(false, true)) return
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 if (add != null) refresh.add(add)
-                else for (feed in addresses) {
-                    if (!refresh.sync(feed.id)) error.value =
+                else for (feed in refresh.syncAll(addresses, automatic)) {
+                    error.value =
                         if (feed.id.startsWith(PATREON)) R.string.patreon_error else R.string.sync_failed
                 }
             } catch (e: CancellationException) {
