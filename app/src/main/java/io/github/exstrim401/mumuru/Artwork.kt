@@ -61,19 +61,22 @@ object Artwork {
 
 @Composable
 fun Cover(primary: ByteArray?, fallback: ByteArray?, modifier: Modifier) {
-    CoverImage(rememberArtwork(primary, fallback), modifier)
+    // Reused library rows must never show another entry's artwork.
+    key(primary.contentHashCode(), fallback.contentHashCode()) {
+        CoverImage(rememberArtwork(primary, fallback), modifier)
+    }
 }
 
 @Composable
-private fun rememberArtwork(primary: ByteArray?, fallback: ByteArray?): Bitmap? {
+internal fun rememberArtwork(primary: ByteArray?, fallback: ByteArray?,
+                             load: suspend (Context, ByteArray?, ByteArray?) -> Bitmap? = Artwork::load): Bitmap? {
     val context = LocalContext.current
-    // Room returns fresh byte arrays on each progress checkpoint.
-    return key(primary.contentHashCode(), fallback.contentHashCode()) {
-        val image by produceState<Bitmap?>(null) {
-            value = Artwork.load(context, primary, fallback)
-        }
-        image
+    if (primary == null && fallback == null) return null
+    // Restart only the request, keeping the player's cover and backdrop until it finishes.
+    val image by produceState<Bitmap?>(null, primary.contentHashCode(), fallback.contentHashCode()) {
+        value = load(context, primary, fallback)
     }
+    return image
 }
 
 @Composable

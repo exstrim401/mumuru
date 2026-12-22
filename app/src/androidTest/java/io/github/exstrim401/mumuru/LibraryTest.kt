@@ -478,6 +478,42 @@ class LibraryTest {
         }
     }
 
+    @Test fun playerKeepsArtworkUntilTheNextCoverIsReady() {
+        val context = compose.activity
+        val first = android.graphics.Bitmap.createBitmap(2, 2, android.graphics.Bitmap.Config.ARGB_8888)
+        val second = android.graphics.Bitmap.createBitmap(2, 2, android.graphics.Bitmap.Config.ARGB_8888)
+        val pending = kotlinx.coroutines.CompletableDeferred<android.graphics.Bitmap?>()
+        val key = androidx.compose.runtime.mutableIntStateOf(1)
+        val frames = mutableListOf<android.graphics.Bitmap?>()
+        compose.runOnUiThread {
+            context.setContent {
+                val image = rememberArtwork(byteArrayOf(key.intValue.toByte()), null) { _, data, _ ->
+                    when (data?.first()?.toInt()) {
+                        1 -> first
+                        2 -> pending.await()
+                        else -> null
+                    }
+                }
+                androidx.compose.runtime.SideEffect { frames.add(image) }
+            }
+        }
+        compose.runOnIdle {
+            assertSame(first, frames.last())
+            frames.clear()
+            key.intValue = 2
+        }
+        compose.runOnIdle {
+            assertSame(first, frames.last())
+            pending.complete(second)
+        }
+        compose.runOnIdle {
+            assertSame(second, frames.last())
+            assertFalse(frames.contains(null))
+            key.intValue = 3
+        }
+        compose.runOnIdle { assertNull(frames.last()) }
+    }
+
     @Test fun coverScrollsAwayWithPlayerControls() {
         val context = compose.activity
         val entry = Entry(Episode("demo", "channel", "Sample", "Author", "Description\n".repeat(150),
