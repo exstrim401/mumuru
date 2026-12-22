@@ -22,7 +22,14 @@ import kotlinx.coroutines.*
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.Executors
 
-fun Entry.mediaItem() = MediaItem.Builder()
+// Keep the previous listening position independent of this run's periodic checkpoints.
+internal fun MediaItem.resumePoint(entry: Entry): Long {
+    val extras = mediaMetadata.extras ?: return 0L
+    if (mediaId != entry.episode.id || extras.getInt("completed") != entry.completedCount) return 0L
+    return extras.getLong("resumePoint").coerceAtLeast(0)
+}
+
+fun Entry.mediaItem(resumePoint: Long = position) = MediaItem.Builder()
     .setMediaId(episode.id)
     .setUri(local ?: streamReference(episode.audio))
     .apply {
@@ -32,7 +39,11 @@ fun Entry.mediaItem() = MediaItem.Builder()
         }
     }
     .setMediaMetadata(MediaMetadata.Builder()
-        .setExtras(android.os.Bundle().apply { putBoolean("offline", local != null) })
+        .setExtras(android.os.Bundle().apply {
+            putBoolean("offline", local != null)
+            putLong("resumePoint", resumePoint)
+            putInt("completed", completedCount)
+        })
         .setTitle(labels(episode.title, episode.body).title)
         .setArtist(episode.author).build())
     .build()
@@ -111,7 +122,7 @@ class PlaybackService : MediaSessionService(), Player.Listener {
         scope.launch {
             val previous = Library.get(applicationContext).dao().lastPlayedEntry() ?: return@launch
             val item = withContext(Dispatchers.IO) {
-                runCatching { previous.mediaItem() }.getOrNull()
+                runCatching { previous.mediaItem(resumePoint = 0) }.getOrNull()
             } ?: return@launch
             // Loading the timeline alone keeps the player idle and does not open the audio source.
             if (!selectionChanged && player.mediaItemCount == 0 && !player.playWhenReady) {
@@ -209,7 +220,7 @@ class PlaybackService : MediaSessionService(), Player.Listener {
                 // Keep playWhenReady through the handoff. Pause, sleep and USB removal can revoke it.
                 val resolved = withContext(Dispatchers.IO) {
                     runCatching {
-                        Library.get(applicationContext).dao().entry(next)?.let { it.mediaItem() to it.position }
+                        Library.get(applicationContext).dao().entry(next)?.let { it.mediaItem() to 0L }
                     }.getOrNull()
                 }
                 if (!player.playWhenReady || player.playbackState != Player.STATE_IDLE ||

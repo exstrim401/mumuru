@@ -132,7 +132,7 @@ private fun ListeningProgress(entry: Entry) {
     if (entry.position <= 0 && entry.completedCount == 0) return
     FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         if (entry.position > 0) {
-            Text(stringResource(R.string.resume_at, DateUtils.formatElapsedTime(entry.position / 1000)),
+            Text(stringResource(R.string.saved_position, DateUtils.formatElapsedTime(entry.position / 1000)),
                 style = MaterialTheme.typography.labelMedium)
         }
         if (entry.completedCount > 0) {
@@ -213,12 +213,13 @@ fun PlayerBar(entry: Entry, playing: Boolean, play: () -> Unit, expand: () -> Un
 internal fun PlayerSheet(player: Player, entry: Entry, playing: Boolean, play: () -> Unit, close: () -> Unit,
                 favorite: () -> Unit, download: () -> Unit, transfer: Transfer?, cancel: () -> Unit, retry: () -> Unit,
                 fileFormat: SourceAudio? = AudioDiagnostics.sourceFor(entry.episode.id),
-                queueSize: Int = 0, openQueue: () -> Unit = {}, restart: () -> Unit) {
+                queueSize: Int = 0, openQueue: () -> Unit = {}, resume: (Long) -> Unit) {
     var diagnostics by rememberSaveable { mutableStateOf(false) }
     if (diagnostics) DiagnosticsDialog { diagnostics = false }
     var timerOpen by rememberSaveable { mutableStateOf(false) }
     if (timerOpen) SleepTimerDialog { timerOpen = false }
-    var position by remember(entry.episode.id) { mutableLongStateOf(entry.position) }
+    var position by remember(entry.episode.id) { mutableLongStateOf(player.currentPosition.coerceAtLeast(0)) }
+    val resumeAt = player.currentMediaItem?.resumePoint(entry) ?: 0L
     var duration by remember(entry.episode.id) { mutableLongStateOf(entry.duration ?: 0L) }
     var drag by remember(entry.episode.id) { mutableStateOf<Float?>(null) }
     LaunchedEffect(player, entry.episode.id, entry.duration) {
@@ -297,13 +298,12 @@ internal fun PlayerSheet(player: Player, entry: Entry, playing: Boolean, play: (
                 .padding(start = 24.dp, end = 24.dp, top = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(restart, Modifier.weight(1f).wrapContentWidth(Alignment.Start)) {
-                    Row(verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(ButtonDefaults.IconSpacing)) {
-                        Icon(Icons.Rounded.RestartAlt, null, Modifier.size(24.dp))
-                        Text(stringResource(R.string.beginning), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (resumeAt >= 1000 && resumeAt > position && (duration <= 0 || resumeAt < duration)) {
+                    TextButton({ resume(resumeAt) }, Modifier.weight(1f).wrapContentWidth(Alignment.Start),
+                        contentPadding = PaddingValues(horizontal = 4.dp)) {
+                        Text(stringResource(R.string.resume_at, DateUtils.formatElapsedTime(resumeAt / 1000)))
                     }
-                }
+                } else Spacer(Modifier.weight(1f))
                 OpenPostButton(entry.episode)
                 EpisodeActions(entry, transfer, favorite, download, cancel)
             }

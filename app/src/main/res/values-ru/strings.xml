@@ -107,7 +107,7 @@
     <string name="pause">Пауза</string>
     <string name="favorite">В избранное</string>
     <string name="unfavorite">Убрать из избранного</string>
-    <string name="beginning">С начала</string>
+    <string name="saved_position">Остановились на %1$s</string>
     <string name="open_post">Открыть оригинал публикации</string>
     <string name="open_post_failed">Не удалось открыть публикацию</string>
     <string name="settings">Настройки</string>

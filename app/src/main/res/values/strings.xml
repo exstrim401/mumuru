@@ -92,7 +92,7 @@
     <string name="pause">Pause</string>
     <string name="favorite">Add to favorites</string>
     <string name="unfavorite">Remove from favorites</string>
-    <string name="beginning">Play from beginning</string>
+    <string name="saved_position">Last position: %1$s</string>
     <string name="open_post">Open original post</string>
     <string name="open_post_failed">Couldn’t open the post</string>
     <string name="settings">Settings</string>

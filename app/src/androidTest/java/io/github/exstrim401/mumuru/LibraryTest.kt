@@ -359,7 +359,7 @@ class LibraryTest {
             compose.runOnUiThread {
                 context.setContent {
                     MaterialTheme {
-                        PlayerSheet(player, entry, false, {}, {}, {}, {}, null, {}, {}, restart = {})
+                        PlayerSheet(player, entry, false, {}, {}, {}, {}, null, {}, {}, resume = {})
                     }
                 }
             }
@@ -399,7 +399,7 @@ class LibraryTest {
                         androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(1f)
                     ) {
                         MaterialTheme {
-                            PlayerSheet(player, entry, false, {}, {}, {}, {}, null, {}, {}, restart = {})
+                            PlayerSheet(player, entry, false, {}, {}, {}, {}, null, {}, {}, resume = {})
                         }
                     }
                 }
@@ -410,6 +410,36 @@ class LibraryTest {
             assertTrue(details.bottom < viewport.bottom)
             assertEquals(details.top, backdrop.bottom, 1f)
             assertTrue(backdrop.top <= viewport.top)
+        } finally {
+            compose.runOnUiThread { player.release() }
+        }
+    }
+
+    @Test fun resumeButtonKeepsPreviousPositionAcrossCheckpoints() {
+        val context = compose.activity
+        val entry = Entry(Episode("resume", "channel", "Sample", "Author", "", 0, byteArrayOf()),
+            false, 754123L, "content://example.invalid/audio", null, null, null, 900000L, 1)
+        val item = entry.mediaItem()
+        assertEquals(0L, entry.mediaItem(resumePoint = 0).resumePoint(entry))
+        assertEquals(0L, item.resumePoint(entry.copy(completedCount = 2)))
+        val player = compose.runOnUiThread { ExoPlayer.Builder(context).build() }
+        var requested: Long? = null
+        try {
+            compose.runOnUiThread {
+                player.setMediaItem(item, 0L)
+                context.setContent {
+                    MaterialTheme {
+                        PlayerSheet(player, entry.copy(position = 10000L), false, {}, {}, {}, {}, null, {}, {},
+                            resume = { requested = it })
+                    }
+                }
+            }
+            compose.onNodeWithText(context.getString(R.string.resume_at, "12:34")).performScrollTo().performClick()
+            compose.runOnIdle {
+                assertEquals(754123L, requested)
+                assertEquals(0L, player.currentPosition)
+                assertFalse(player.playWhenReady)
+            }
         } finally {
             compose.runOnUiThread { player.release() }
         }
@@ -434,7 +464,7 @@ class LibraryTest {
                 context.setContent {
                     MaterialTheme {
                         PlayerSheet(player, entry, false, {}, {}, { liked = true },
-                            { downloaded = true }, null, {}, {}, wav, restart = {})
+                            { downloaded = true }, null, {}, {}, wav, resume = {})
                     }
                 }
             }

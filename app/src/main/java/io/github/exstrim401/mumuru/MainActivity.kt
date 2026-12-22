@@ -196,26 +196,23 @@ private fun LibraryScreen(model: MumuruModel, theme: Int, showPlayer: Boolean,
             model.error.value = null
         }
     }
-    fun play(entry: Entry, fromStart: Boolean = false) {
+    fun play(entry: Entry, resumeAt: Long? = null) {
         val controller = player ?: return
         val same = current == entry.episode.id
         val loadedOffline = controller.currentMediaItem?.mediaMetadata?.extras?.getBoolean("offline") == true
         val sourceChanged = loadedOffline != (entry.local != null)
-        if (same && playing && !fromStart) {
+        if (same && playing && resumeAt == null) {
             controller.pause()
         } else if (same && controller.playerError == null && !sourceChanged &&
             controller.playbackState != Player.STATE_IDLE) {
-            if (fromStart) controller.seekTo(0)
+            if (resumeAt != null) controller.seekTo(resumeAt)
             controller.play()
         } else scope.launch {
             try {
                 // Resolve the latest enclosure or download after an idle restore.
-                val item = withContext(Dispatchers.IO) { entry.mediaItem() }
-                val start = when {
-                    fromStart -> 0L
-                    same && controller.playerError == null -> controller.currentPosition
-                    else -> entry.position
-                }
+                val point = if (same) controller.currentMediaItem?.resumePoint(entry) ?: 0L else entry.position
+                val item = withContext(Dispatchers.IO) { entry.mediaItem(point) }
+                val start = resumeAt ?: if (same) controller.currentPosition.coerceAtLeast(0) else 0L
                 controller.setMediaItem(item, start)
                 controller.prepare()
                 controller.play()
@@ -431,7 +428,7 @@ private fun LibraryScreen(model: MumuruModel, theme: Int, showPlayer: Boolean,
             cancel = { model.downloads.enqueue(active.episode.id, cancel = true) },
             retry = { model.downloads.enqueue(active.episode.id) },
             queueSize = queued.size, openQueue = { queueOpen = true },
-            restart = { play(active, fromStart = true) })
+            resume = { position -> play(active, resumeAt = position) })
     }
     if (queueOpen) QueueSheet(queue, entries, player != null, {
         queueOpen = false
