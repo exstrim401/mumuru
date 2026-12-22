@@ -12,26 +12,45 @@ import java.nio.ByteOrder
 import kotlin.math.round
 
 // Scale normalized float samples once. Int conversion saturates at both rails.
-internal fun floatToPcm32(input: ByteBuffer, output: ByteBuffer) {
+internal fun floatToPcm32(input: ByteBuffer, output: ByteBuffer, dualMono: Boolean = false) {
     val samples = input.duplicate().order(ByteOrder.LITTLE_ENDIAN)
     require(samples.remaining() % 4 == 0)
     output.clear()
     output.order(ByteOrder.LITTLE_ENDIAN)
     while (samples.hasRemaining()) {
         val sample = samples.float
-        output.putInt(if (sample.isFinite()) round(sample * 2147483648f).toInt() else 0)
+        val value = if (sample.isFinite()) round(sample * 2147483648f).toInt() else 0
+        output.putInt(value)
+        if (dualMono) output.putInt(value)
     }
     output.flip()
 }
 
 // Android integer PCM is little-endian. Shift each signed sample left by eight
 // to preserve its normalized level, including both full-scale endpoints.
-internal fun expandPcm24(input: ByteBuffer, output: ByteBuffer) {
+internal fun expandPcm24(input: ByteBuffer, output: ByteBuffer, dualMono: Boolean = false) {
     val samples = input.duplicate()
     require(samples.remaining() % 3 == 0)
     output.clear()
     while (samples.hasRemaining()) {
-        output.put(0).put(samples.get()).put(samples.get()).put(samples.get())
+        val a = samples.get()
+        val b = samples.get()
+        val c = samples.get()
+        output.put(0).put(a).put(b).put(c)
+        if (dualMono) output.put(0).put(a).put(b).put(c)
+    }
+    output.flip()
+}
+
+internal fun duplicateMono(input: ByteBuffer, output: ByteBuffer, width: Int) {
+    require(width in 2..4 && input.remaining() % width == 0)
+    output.clear()
+    var offset = input.position()
+    while (offset < input.limit()) {
+        repeat(2) {
+            repeat(width) { byte -> output.put(input.get(offset + byte)) }
+        }
+        offset += width
     }
     output.flip()
 }
@@ -43,7 +62,7 @@ internal fun expandPcm24(input: ByteBuffer, output: ByteBuffer) {
 @androidx.annotation.OptIn(UnstableApi::class)
 internal class IntegerPcmSink(
     fallback: AudioSink,
-    private val open: (Format, Int) -> AudioOutput?,
+    private val open: (format: Format, sessionId: Int, usbOnly: Boolean) -> AudioOutput?,
     private val clear: () -> Unit
 ) : ForwardingAudioSink(fallback) {
     private var candidate: Format? = null
@@ -57,12 +76,13 @@ internal class IntegerPcmSink(
     private var frameBytes = 0
     private var events: AudioSink.Listener? = null
     private var convertTo32 = false
+    private var dualMono = false
     private var packed = ByteBuffer.allocateDirect(0)
     private var fallbackMode: OutputMode? = null
     private var useFallback = false
 
     fun fallbackReason(encoding: Int, mixerMode: OutputMode): OutputMode? {
-        if (encoding != C.ENCODING_PCM_16BIT) return null
+        if (encoding != C.ENCODING_PCM_16BIT || candidate?.pcmEncoding == C.ENCODING_PCM_16BIT) return null
         return fallbackMode ?: mixerMode.takeIf { candidate != null && useFallback }
     }
 
@@ -80,10 +100,11 @@ internal class IntegerPcmSink(
         releaseDirect()
         super.configure(format, specifiedBufferSize, outputChannels)
         candidate = format.takeIf {
-            it.sampleMimeType == MimeTypes.AUDIO_RAW && it.channelCount == 2 && it.sampleRate > 0 &&
+            it.sampleMimeType == MimeTypes.AUDIO_RAW && it.channelCount in 1..2 && it.sampleRate > 0 &&
                 it.encoderDelay == 0 && it.encoderPadding == 0 && outputChannels == null &&
                 (it.pcmEncoding == C.ENCODING_PCM_24BIT || it.pcmEncoding == C.ENCODING_PCM_32BIT ||
-                    it.pcmEncoding == C.ENCODING_PCM_FLOAT)
+                    it.pcmEncoding == C.ENCODING_PCM_FLOAT ||
+                    (it.channelCount == 1 && it.pcmEncoding == C.ENCODING_PCM_16BIT))
         }
         fallbackMode = when {
             candidate == null && (format.pcmEncoding == C.ENCODING_PCM_24BIT ||
@@ -93,36 +114,59 @@ internal class IntegerPcmSink(
         }
     }
 
+    private fun negotiate(format: Format): AudioOutput? {
+        val mono = format.channelCount == 1
+        val pcm16 = format.pcmEncoding == C.ENCODING_PCM_16BIT
+        for (channels in format.channelCount..2) {
+            val duplicate = mono && channels == 2
+            val target = if (duplicate) format.buildUpon().setChannelCount(2).build() else format
+            val usbOnly = duplicate || pcm16
+            var direct = open(target, sessionId, usbOnly)
+            if (direct == null && !pcm16 && format.pcmEncoding != C.ENCODING_PCM_32BIT) {
+                direct = open(target.buildUpon().setPcmEncoding(C.ENCODING_PCM_32BIT).build(), sessionId, usbOnly)
+                convertTo32 = direct != null
+            }
+            if (direct != null) {
+                dualMono = duplicate
+                frameBytes = channels * when {
+                    pcm16 -> 2
+                    !convertTo32 && format.pcmEncoding == C.ENCODING_PCM_24BIT -> 3
+                    else -> 4
+                }
+                return direct
+            }
+        }
+        return null
+    }
+
     override fun handleBuffer(buffer: ByteBuffer, presentationTimeUs: Long, count: Int): Boolean {
         val format = candidate
         if (format == null || useFallback) return super.handleBuffer(buffer, presentationTimeUs, count)
         if (!buffer.hasRemaining()) return true
         if (output == null) {
-            var direct = open(format, sessionId)
-            if (direct == null && format.pcmEncoding != C.ENCODING_PCM_32BIT) {
-                // USB devices often accept integer PCM32 but reject packed 24-bit or float.
-                direct = open(format.buildUpon().setPcmEncoding(C.ENCODING_PCM_32BIT).build(), sessionId)
-                convertTo32 = direct != null
-            }
+            val direct = negotiate(format)
             if (direct == null) {
                 // Retry negotiation after a seek or flush, never midway through a buffer.
                 useFallback = true
                 return super.handleBuffer(buffer, presentationTimeUs, count)
             }
             output = direct
-            frameBytes = if (!convertTo32 && format.pcmEncoding == C.ENCODING_PCM_24BIT) 6 else 8
             firstUs = presentationTimeUs.coerceAtLeast(0)
             direct.setVolume(volume)
             events?.onAudioSessionIdChanged(direct.audioSessionId)
             if (playing) direct.play()
         }
         // Keep the decoder buffer untouched until the entire packed buffer is accepted.
-        val data = if (convertTo32) {
+        val data = if (convertTo32 || dualMono) {
             if (!packed.hasRemaining()) {
-                val floatInput = format.pcmEncoding == C.ENCODING_PCM_FLOAT
-                val size = if (floatInput) buffer.remaining() else buffer.remaining() / 3 * 4
+                val widen = convertTo32 && format.pcmEncoding == C.ENCODING_PCM_24BIT
+                val size = (if (widen) buffer.remaining() / 3 * 4 else buffer.remaining()) * if (dualMono) 2 else 1
                 if (packed.capacity() < size) packed = ByteBuffer.allocateDirect(size).order(ByteOrder.LITTLE_ENDIAN)
-                if (floatInput) floatToPcm32(buffer, packed) else expandPcm24(buffer, packed)
+                when {
+                    widen -> expandPcm24(buffer, packed, dualMono)
+                    convertTo32 -> floatToPcm32(buffer, packed, dualMono)
+                    else -> duplicateMono(buffer, packed, frameBytes / 2)
+                }
             }
             packed
         } else buffer
@@ -189,6 +233,7 @@ internal class IntegerPcmSink(
         }
         output = null
         convertTo32 = false
+        dualMono = false
         useFallback = false
         packed.limit(0)
         bytes = 0

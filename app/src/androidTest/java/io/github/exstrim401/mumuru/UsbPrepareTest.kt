@@ -20,6 +20,33 @@ import java.util.concurrent.TimeUnit
 
 @androidx.annotation.OptIn(UnstableApi::class)
 class UsbPrepareTest {
+    @Test fun prepareMonoWavOnStereoKa13WithoutPlayback() {
+        val test = InstrumentationRegistry.getInstrumentation()
+        val context = test.targetContext
+        assumeTrue(context.packageName.endsWith(".rcverify"))
+        val manager = context.getSystemService(AudioManager::class.java)
+        val attributes = androidx.media3.common.AudioAttributes.DEFAULT.platformAudioAttributes
+        val device = requireNotNull(manager.getAudioDevicesForAttributes(attributes).singleOrNull())
+        val name = device.productName.toString()
+        assumeTrue(device.isUsbOutput() && name.contains("KA13", ignoreCase = true) && !manager.isMusicActive)
+        val profiles = manager.getSupportedMixerAttributes(device)
+        val original = context.prefersPerfect(name)
+        try {
+            context.setPerfect(name, true)
+            for (bits in listOf(32, 16, 24)) {
+                val encoding = when (bits) {
+                    16 -> AudioFormat.ENCODING_PCM_16BIT
+                    24 -> AudioFormat.ENCODING_PCM_24BIT_PACKED
+                    else -> AudioFormat.ENCODING_PCM_32BIT
+                }
+                assertNull(matchingMode(profiles, PcmSpec(48000, encoding, AudioFormat.CHANNEL_OUT_MONO)))
+                prepare(bits, encoding, mono = true, floating = bits == 32)
+            }
+        } finally {
+            context.setPerfect(name, original)
+        }
+    }
+
     @Test fun prepare24() = prepare(24, AudioFormat.ENCODING_PCM_24BIT_PACKED)
     @Test fun prepare24At96() = prepare(24, AudioFormat.ENCODING_PCM_24BIT_PACKED, 96000)
     @Test fun switch16To24At96() = prepare(24, AudioFormat.ENCODING_PCM_24BIT_PACKED, 96000, switch = true)
@@ -44,7 +71,8 @@ class UsbPrepareTest {
     }
 
     private fun prepare(bits: Int, encoding: Int, rate: Int = 48000, perfect: Boolean = true,
-                        switch: Boolean = false, localDevice: Int? = null) {
+                        switch: Boolean = false, localDevice: Int? = null, mono: Boolean = false,
+                        floating: Boolean = false) {
         val test = InstrumentationRegistry.getInstrumentation()
         val context = test.targetContext
         val manager = context.getSystemService(AudioManager::class.java)
@@ -60,12 +88,13 @@ class UsbPrepareTest {
             assumeTrue((matchingMode(manager.getSupportedMixerAttributes(device), spec) != null) == perfect)
         }
         fun silence(bits: Int, rate: Int): File {
-            val stride = bits / 4
+            val channels = if (mono) 1 else 2
+            val stride = bits / 8 * channels
             val size = stride * rate * 2
             val file = File.createTempFile("silence", ".wav", context.cacheDir)
             file.writeBytes(ByteBuffer.allocate(44 + size).order(ByteOrder.LITTLE_ENDIAN).apply {
                 put("RIFF".toByteArray()).putInt(size + 36).put("WAVEfmt ".toByteArray())
-                putInt(16).putShort(1).putShort(2).putInt(rate).putInt(stride * rate)
+                putInt(16).putShort(if (floating) 3 else 1).putShort(channels.toShort()).putInt(rate).putInt(stride * rate)
                 putShort(stride.toShort()).putShort(bits.toShort()).put("data".toByteArray()).putInt(size)
             }.array())
             return file
@@ -101,6 +130,9 @@ class UsbPrepareTest {
             assertTrue(ready.await(10, TimeUnit.SECONDS))
             assertNull(failure)
             val snapshot = AudioDiagnostics.snapshot()
+            if (mono) test.sendStatus(2, android.os.Bundle().apply {
+                putString("prepared", "mono $bits float=$floating: ${snapshot.format} ${snapshot.mode}")
+            })
             if (localDevice != null) {
                 test.sendStatus(2, android.os.Bundle().apply {
                     putString("prepared", "type=${device.type} ${snapshot.format}")

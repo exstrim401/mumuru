@@ -156,6 +156,7 @@
     <string name="mixer_rejected">Android mixer · Bit-perfect request failed</string>
     <string name="mixer_requested">Bit-perfect requested · Waiting for playback</string>
     <string name="mixer_matched">Bit-perfect · Android preference, route and PCM match</string>
+    <string name="dual_mono">Mumuru sends the same mono samples to both channels. Bit-perfect applies to the resulting USB stereo stream.</string>
     <string name="mixer_unverified">Bit-perfect requested · Output unverified</string>
     <string name="mixer_note">AudioTrack reports the app format. Android can resample it. The DAC signal is not measured directly.</string>
     <string name="prefer_perfect">Prefer bit-perfect</string>

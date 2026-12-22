@@ -147,10 +147,11 @@ internal object AudioDiagnostics {
                 .setEnableFloatOutput(enableFloatOutput)
                 .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParams)
                 .setAudioOutputProvider(provider).build()
-            sink = IntegerPcmSink(fallback, open = open@{ format, sessionId ->
+            sink = IntegerPcmSink(fallback, open = open@{ format, sessionId, usbOnly ->
                 val attributes = fallback.audioAttributes
-                val spec = PcmSpec(format.sampleRate, format.pcmEncoding, AudioFormat.CHANNEL_OUT_STEREO)
-                val wired = manager.jackRoute(attributes.platformAudioAttributes)
+                val mask = if (format.channelCount == 1) AudioFormat.CHANNEL_OUT_MONO else AudioFormat.CHANNEL_OUT_STEREO
+                val spec = PcmSpec(format.sampleRate, format.pcmEncoding, mask)
+                val wired = if (usbOnly) null else manager.jackRoute(attributes.platformAudioAttributes)
                 if (wired != null) usb.clear()
                 else if (!usb.configure(attributes.platformAudioAttributes, spec)) return@open null
                 var accepted = false
@@ -185,7 +186,7 @@ internal object AudioDiagnostics {
 
     data class Snapshot(
         val format: String? = null, val route: String? = null, val mode: OutputMode = OutputMode.SYSTEM,
-        val encoding: Int? = null
+        val encoding: Int? = null, val channels: Int? = null
     ) {
         fun badge(): String? {
             if (mode == OutputMode.WIRED) return format?.let { "AudioTrack · $it" }
@@ -203,11 +204,11 @@ internal object AudioDiagnostics {
         val mode = when {
             currentMode == OutputMode.SYSTEM && route != null && isJackType(route.type) -> OutputMode.WIRED
             input?.codec == "audio/flac" && (input.bits ?: 0) > 16 &&
-                active?.audioFormat == AudioFormat.ENCODING_PCM_16BIT && input.channels == 2 &&
+                active?.audioFormat == AudioFormat.ENCODING_PCM_16BIT && input.channels in 1..2 &&
                 currentMode == OutputMode.MATCHED -> OutputMode.DECODER_16
             else -> currentMode
         }
-        return Snapshot(output, route?.productName?.toString(), mode, active?.audioFormat)
+        return Snapshot(output, route?.productName?.toString(), mode, active?.audioFormat, active?.channelCount)
     }
 }
 
@@ -238,6 +239,9 @@ internal fun DiagnosticsDialog(close: () -> Unit) {
                 Field(R.string.track_format, track.format ?: unknown)
                 Field(R.string.route, track.route ?: unknown)
                 Text(stringResource(track.mode.label), style = MaterialTheme.typography.bodyMedium)
+                if (AudioDiagnostics.source?.channels == 1 && track.channels == 2 && track.mode == OutputMode.MATCHED) {
+                    Text(stringResource(R.string.dual_mono), style = MaterialTheme.typography.bodySmall)
+                }
                 if (AudioDiagnostics.source?.encoding == AudioFormat.ENCODING_PCM_FLOAT &&
                     track.encoding == AudioFormat.ENCODING_PCM_32BIT && track.mode == OutputMode.MATCHED) {
                     Text(stringResource(R.string.float_conversion), style = MaterialTheme.typography.bodySmall)

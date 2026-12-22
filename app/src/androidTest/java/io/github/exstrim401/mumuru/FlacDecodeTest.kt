@@ -114,7 +114,7 @@ class FlacDecodeTest {
                         return true
                     }
                 }
-                return IntegerPcmSink(fallback, { format, _ ->
+                return IntegerPcmSink(fallback, { format, _, _ ->
                     encoding = format.pcmEncoding
                     requests.add(encoding)
                     if ((rejectPacked && encoding == C.ENCODING_PCM_24BIT) ||

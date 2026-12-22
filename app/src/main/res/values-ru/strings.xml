@@ -159,6 +159,7 @@
     <string name="mixer_track_mismatch">Микшер Android · AudioTrack вернул другой формат</string>
     <string name="mixer_requested">Bit-perfect запрошен · Ожидание воспроизведения</string>
     <string name="mixer_matched">Bit-perfect · Настройка Android, маршрут и PCM совпадают</string>
+    <string name="dual_mono">Mumuru передаёт один и тот же моносигнал в оба канала. Bit-perfect относится к полученному стереопотоку USB.</string>
     <string name="mixer_unverified">Bit-perfect запрошен · Вывод не подтверждён</string>
     <string name="mixer_note">AudioTrack показывает формат на выходе приложения. Android может менять частоту. Сигнал на ЦАПе напрямую не измеряется.</string>
     <string name="prefer_perfect">Предпочитать bit-perfect</string>

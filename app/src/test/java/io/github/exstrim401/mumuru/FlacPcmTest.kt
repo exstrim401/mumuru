@@ -6,6 +6,32 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class FlacPcmTest {
+    @Test fun monoCopiesEveryByteIntoBothChannelsWithoutConsumingInput() {
+        for (width in 2..4) {
+            val data = ByteArray(width * 17) { (it * 37).toByte() }
+            val input = ByteBuffer.wrap(data).apply { position(width) }
+            val output = ByteBuffer.allocate(input.remaining() * 2)
+            duplicateMono(input, output, width)
+            assertEquals(width, input.position())
+            for (i in 1..16) repeat(2) {
+                repeat(width) { assertEquals(data[i * width + it], output.get()) }
+            }
+            assertFalse(output.hasRemaining())
+        }
+    }
+
+    @Test fun monoFloatAndPacked24WidenToIdenticalPcm32Channels() {
+        val input = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN)
+            .putFloat(1f / 2147483648f).putFloat(-0.5f).apply { flip() }
+        val output = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN)
+        floatToPcm32(input, output, dualMono = true)
+        repeat(2) { assertEquals(1, output.int) }
+        repeat(2) { assertEquals(-1073741824, output.int) }
+        expandPcm24(ByteBuffer.wrap(byteArrayOf(1, 0, 0, -1, -1, -1)), output, dualMono = true)
+        repeat(2) { assertEquals(256, output.int) }
+        repeat(2) { assertEquals(-256, output.int) }
+    }
+
     @Test fun floatWavPreservesQuietSamplesAndClipsWithoutWrapping() {
         val samples = floatArrayOf(-2f, -1f, -0.5f, -1f / 2147483648f, 0f, 1f / 2147483648f,
             0.5f, 1f, 2f, Float.NaN, Float.NEGATIVE_INFINITY, Float.POSITIVE_INFINITY)

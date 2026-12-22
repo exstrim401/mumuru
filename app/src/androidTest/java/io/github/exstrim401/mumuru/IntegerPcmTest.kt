@@ -32,7 +32,7 @@ class IntegerPcmTest {
                 check(method != "handleBuffer")
                 null
             }
-            val sink = IntegerPcmSink(fallback, { selected, _ ->
+            val sink = IntegerPcmSink(fallback, { selected, _, _ ->
                 assertEquals(encoding, selected.pcmEncoding)
                 head = 0
                 fake<AudioOutput> { method, args ->
@@ -73,6 +73,44 @@ class IntegerPcmTest {
         }
     }
 
+    @Test fun monoNegotiationPreservesTimingAndPartialWrites() {
+        for (channels in 1..2) {
+            val recorded = ByteArrayOutputStream()
+            val sink = IntegerPcmSink(fake<AudioSink> { method, _ ->
+                check(method != "handleBuffer")
+                null
+            }, { target, _, usbOnly ->
+                assertEquals(target.channelCount == 2, usbOnly)
+                if (target.channelCount != channels || target.pcmEncoding != AudioFormat.ENCODING_PCM_32BIT) null
+                else fake<AudioOutput> { method, args ->
+                    when (method) {
+                        "getSampleRate" -> 48000
+                        "getAudioSessionId" -> 1
+                        "getPositionUs" -> 100000L
+                        "write" -> {
+                            val buffer = args[0] as ByteBuffer
+                            val part = ByteArray(4 * channels)
+                            buffer.get(part)
+                            recorded.write(part)
+                            !buffer.hasRemaining()
+                        }
+                        else -> null
+                    }
+                }
+            }, {})
+            sink.configure(format(AudioFormat.ENCODING_PCM_24BIT_PACKED).buildUpon().setChannelCount(1).build(), 0, null)
+            val data = ByteBuffer.wrap(byteArrayOf(1, 0, 0, -1, -1, -1))
+            assertFalse(sink.handleBuffer(data, 0, 1))
+            assertEquals(0, data.position())
+            assertTrue(sink.handleBuffer(data, 0, 1))
+            assertEquals(41L, sink.getCurrentPositionUs(false))
+            val result = ByteBuffer.wrap(recorded.toByteArray()).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            repeat(channels) { assertEquals(256, result.int) }
+            repeat(channels) { assertEquals(-256, result.int) }
+            assertFalse(result.hasRemaining())
+        }
+    }
+
     @Test fun rejectionAndUnsupportedFormatsUseUntouchedFallbackBuffers() {
         var attempts = 0
         val fallback = fake<AudioSink> { method, args ->
@@ -83,12 +121,13 @@ class IntegerPcmTest {
                 true
             } else null
         }
-        val sink = IntegerPcmSink(fallback, { _, _ -> attempts++; null }, {})
+        val sink = IntegerPcmSink(fallback, { _, _, _ -> attempts++; null }, {})
         for (encoding in listOf(AudioFormat.ENCODING_PCM_FLOAT, AudioFormat.ENCODING_PCM_16BIT,
             AudioFormat.ENCODING_PCM_32BIT)) {
             sink.configure(format(encoding), 0, null)
             repeat(2) { assertTrue(sink.handleBuffer(ByteBuffer.allocateDirect(8), 0, 1)) }
         }
-        assertEquals(1, attempts)
+        // Float tries native and PCM32; integer PCM32 only needs one attempt.
+        assertEquals(3, attempts)
     }
 }
