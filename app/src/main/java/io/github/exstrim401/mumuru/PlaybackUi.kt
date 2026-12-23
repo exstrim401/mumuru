@@ -213,7 +213,8 @@ fun PlayerBar(entry: Entry, playing: Boolean, play: () -> Unit, expand: () -> Un
 internal fun PlayerSheet(player: Player, entry: Entry, playing: Boolean, play: () -> Unit, close: () -> Unit,
                 favorite: () -> Unit, download: () -> Unit, transfer: Transfer?, cancel: () -> Unit, retry: () -> Unit,
                 fileFormat: SourceAudio? = AudioDiagnostics.sourceFor(entry.episode.id),
-                queueSize: Int = 0, openQueue: () -> Unit = {}, resume: (Long) -> Unit) {
+                queueSize: Int = 0, openQueue: () -> Unit = {}, openAuthor: (() -> Unit)? = null,
+                resume: (Long) -> Unit) {
     var commands by remember(player) { mutableStateOf(player.availableCommands) }
     val canSkip = commands.contains(Player.COMMAND_SEEK_TO_NEXT)
     val canGoBack = commands.contains(Player.COMMAND_SEEK_TO_PREVIOUS)
@@ -270,7 +271,11 @@ internal fun PlayerSheet(player: Player, entry: Entry, playing: Boolean, play: (
                 .testTag("player-cover"))
             Spacer(Modifier.height(4.dp))
             Text(info.title, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
-            Text(entry.episode.author, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            val authorModifier = if (openAuthor == null) Modifier else Modifier.clip(CircleShape)
+                .clickable(onClickLabel = stringResource(R.string.open_author_feed), onClick = openAuthor)
+                .padding(horizontal = 12.dp, vertical = 6.dp)
+            Text(entry.episode.author, authorModifier, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center)
             var output by remember(entry.episode.id, playing) { mutableStateOf(AudioDiagnostics.Snapshot()) }
             LaunchedEffect(entry.episode.id, playing) {
                 while (playing) {

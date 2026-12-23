@@ -234,6 +234,15 @@ private fun LibraryScreen(model: MumuruModel, theme: Int, showPlayer: Boolean,
         }
     }
     val subscribed = remember(feeds) { feeds.mapTo(mutableSetOf()) { it.id } }
+    fun openFeed(source: String) {
+        expanded = false
+        history = false
+        tab = 0
+        author = source
+        unplayed = false
+        libraryQuery = ""
+        libraryFilter = TagFilter()
+    }
     fun refresh() = model.sync(feeds.filter { author == null || it.id == author })
     val section = remember(entries, subscribed, tab, author, scheduled, history, unplayed, offline, order) {
         entries.filter {
@@ -363,7 +372,7 @@ private fun LibraryScreen(model: MumuruModel, theme: Int, showPlayer: Boolean,
             if (!history && tab == 2 && feeds.isNotEmpty()) {
                 LazyColumn(contentPadding = PaddingValues(bottom = 96.dp)) {
                     items(feeds, key = { it.id }) { feed ->
-                        SubscriptionRow(feed, busy, open = { author = feed.id; tab = 0; unplayed = false },
+                        SubscriptionRow(feed, busy, open = { openFeed(feed.id) },
                             refresh = { model.sync(listOf(feed)) }, unsubscribe = { model.unsubscribe(feed.id) })
                     }
                 }
@@ -441,6 +450,7 @@ private fun LibraryScreen(model: MumuruModel, theme: Int, showPlayer: Boolean,
             cancel = { model.downloads.enqueue(active.episode.id, cancel = true) },
             retry = { model.downloads.enqueue(active.episode.id) },
             queueSize = queued.size, openQueue = { queueOpen = true },
+            openAuthor = if (active.episode.source in subscribed) ({ openFeed(active.episode.source) }) else null,
             resume = { position -> play(active, resumeAt = position) })
     }
     if (queueOpen) QueueSheet(queue, entries, player != null, current, playing, {

@@ -2,6 +2,8 @@ package io.github.exstrim401.mumuru
 
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -44,6 +46,47 @@ class LibraryTest {
         compose.onNodeWithText(details).assertIsDisplayed()
         compose.onNodeWithText(context.getString(R.string.cancel)).performClick()
         compose.onNodeWithText(details).assertDoesNotExist()
+    }
+
+    @Test fun playerAuthorOpensTheMatchingFeedWithoutChangingPlayback() {
+        val activity = compose.activity
+        org.junit.Assume.assumeTrue(activity.packageName.endsWith(".rcverify"))
+        val dao = Library.get(activity).dao()
+        val episodes = listOf("first", "second").mapIndexed { index, source ->
+            dao.save(Subscription(source, "Feed $source", Addresses.seal("https://example.invalid/$source"),
+                refreshed = System.currentTimeMillis(), parserVersion = RSS_PARSER_VERSION))
+            Episode(digest(source), source, "Recording $source", "Same author", "", index.toLong(),
+                Addresses.seal("https://example.invalid/$source.mp3"))
+        }
+        dao.save(episodes)
+        dao.initialize(episodes.map { Listening(it.id) })
+        val item = runBlocking { requireNotNull(dao.entry(episodes.first().id)).mediaItem() }
+        val token = androidx.media3.session.SessionToken(activity,
+            android.content.ComponentName(activity, PlaybackService::class.java))
+        val future = compose.runOnUiThread {
+            androidx.media3.session.MediaController.Builder(activity, token).buildAsync()
+        }
+        try {
+            val controller = future.get(10, java.util.concurrent.TimeUnit.SECONDS)
+            compose.runOnUiThread { controller.setMediaItem(item, 42000L) }
+            val mini = hasText("Recording first") and hasAnyAncestor(hasTestTag("mini-player"))
+            compose.waitUntil(5000) { compose.onAllNodes(mini).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNode(mini).performClick()
+            compose.onNode(hasText("Same author") and hasAnyAncestor(hasTestTag("player-scroll")))
+                .performScrollTo().performClick()
+            compose.onNodeWithText("Feed first").assertIsDisplayed()
+            compose.onNodeWithTag("episode:${episodes.first().id}").assertIsDisplayed()
+            compose.onNodeWithTag("episode:${episodes.last().id}").assertDoesNotExist()
+            compose.onNodeWithTag("player-scroll").assertDoesNotExist()
+            compose.runOnIdle {
+                assertEquals(item.mediaId, controller.currentMediaItem?.mediaId)
+                assertEquals(42000L, controller.currentPosition)
+                assertFalse(controller.playWhenReady)
+            }
+        } finally {
+            compose.runOnUiThread { androidx.media3.session.MediaController.releaseFuture(future) }
+            episodes.forEach { dao.unsubscribe(it.source) }
+        }
     }
 
     @Test fun manualClearRemovesTheOnlyItemFromTheSession() {

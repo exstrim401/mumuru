@@ -113,6 +113,7 @@
     <string name="unfavorite">Убрать из избранного</string>
     <string name="saved_position">Остановились на %1$s</string>
     <string name="open_post">Открыть оригинал публикации</string>
+    <string name="open_author_feed">Открыть ленту автора</string>
     <string name="next_in_queue">Следующая запись в очереди</string>
     <string name="previous_recording">Предыдущая запись</string>
     <string name="open_post_failed">Не удалось открыть публикацию</string>

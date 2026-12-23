@@ -98,6 +98,7 @@
     <string name="unfavorite">Remove from favorites</string>
     <string name="saved_position">Last position: %1$s</string>
     <string name="open_post">Open original post</string>
+    <string name="open_author_feed">Open author’s feed</string>
     <string name="next_in_queue">Next in queue</string>
     <string name="previous_recording">Previous recording</string>
     <string name="open_post_failed">Couldn’t open the post</string>
