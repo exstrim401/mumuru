@@ -79,8 +79,8 @@ class IntegerPcmTest {
             val sink = IntegerPcmSink(fake<AudioSink> { method, _ ->
                 check(method != "handleBuffer")
                 null
-            }, { target, _, usbOnly ->
-                assertEquals(target.channelCount == 2, usbOnly)
+            }, { target, _, perfect ->
+                assertTrue(perfect)
                 if (target.channelCount != channels || target.pcmEncoding != AudioFormat.ENCODING_PCM_32BIT) null
                 else fake<AudioOutput> { method, args ->
                     when (method) {
@@ -97,7 +97,7 @@ class IntegerPcmTest {
                         else -> null
                     }
                 }
-            }, {})
+            }, {}, preferPerfect = { true })
             sink.configure(format(AudioFormat.ENCODING_PCM_24BIT_PACKED).buildUpon().setChannelCount(1).build(), 0, null)
             val data = ByteBuffer.wrap(byteArrayOf(1, 0, 0, -1, -1, -1))
             assertFalse(sink.handleBuffer(data, 0, 1))
@@ -108,6 +108,37 @@ class IntegerPcmTest {
             repeat(channels) { assertEquals(256, result.int) }
             repeat(channels) { assertEquals(-256, result.int) }
             assertFalse(result.hasRemaining())
+        }
+    }
+
+    @Test fun mixedOutputRetriesNativeBeforeFloatAfterUsbRejection() {
+        for (bits in listOf(24, 32)) {
+            val encoding = if (bits == 24) AudioFormat.ENCODING_PCM_24BIT_PACKED else AudioFormat.ENCODING_PCM_32BIT
+            val attempts = mutableListOf<Pair<Boolean, Int>>()
+            val sink = IntegerPcmSink(fake<AudioSink> { _, _ -> null }, { target, _, perfect ->
+                attempts.add(perfect to target.pcmEncoding)
+                if (target.pcmEncoding != AudioFormat.ENCODING_PCM_FLOAT) null
+                else fake<AudioOutput> { method, args ->
+                    when (method) {
+                        "getAudioSessionId" -> 1
+                        "write" -> {
+                            val data = args[0] as ByteBuffer
+                            assertEquals(-1f, data.float, 0f)
+                            assertEquals(if (bits == 24) 1f / 8388608 else 1f / 2147483648f, data.float, 0f)
+                            !data.hasRemaining()
+                        }
+                        else -> null
+                    }
+                }
+            }, {}, preferPerfect = { true })
+            sink.configure(format(encoding), 0, null)
+            val input = ByteBuffer.allocate(bits / 4)
+            input.put(bits / 8 - 1, -128).put(bits / 8, 1)
+            assertTrue(sink.handleBuffer(input, 0, 1))
+            assertFalse(input.hasRemaining())
+            val integers = listOf(encoding, AudioFormat.ENCODING_PCM_32BIT).distinct()
+            assertEquals(integers.map { true to it } + integers.map { false to it } +
+                (false to AudioFormat.ENCODING_PCM_FLOAT), attempts)
         }
     }
 
@@ -127,7 +158,7 @@ class IntegerPcmTest {
             sink.configure(format(encoding), 0, null)
             repeat(2) { assertTrue(sink.handleBuffer(ByteBuffer.allocateDirect(8), 0, 1)) }
         }
-        // Float tries native and PCM32; integer PCM32 only needs one attempt.
-        assertEquals(3, attempts)
+        // Both float and PCM32 can fall back to each other before PCM16.
+        assertEquals(4, attempts)
     }
 }

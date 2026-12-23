@@ -68,6 +68,11 @@ internal class UsbMixer(private val context: Context) {
     private var request: Request? = null
     private var mode = OutputMode.SYSTEM
 
+    fun enabled(attributes: AudioAttributes): Boolean = runCatching {
+        val device = manager.getAudioDevicesForAttributes(attributes).singleOrNull()
+        device != null && device.isUsbOutput() && context.prefersPerfect(device.productName.toString())
+    }.getOrDefault(false)
+
     @Synchronized
     fun configure(attributes: AudioAttributes, spec: PcmSpec): Boolean {
         clear()

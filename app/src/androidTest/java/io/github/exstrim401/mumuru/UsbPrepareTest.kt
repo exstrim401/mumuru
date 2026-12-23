@@ -54,18 +54,19 @@ class UsbPrepareTest {
     @Test fun prepareUnsupportedRateWithoutPerfectMixer() =
         prepare(16, AudioFormat.ENCODING_PCM_16BIT, 44100, false)
 
-    @Test fun wiredPcmFollowsCurrentRouteAutomatically() {
+    @Test fun nativePcmFollowsCurrentRouteAutomatically() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val manager = context.getSystemService(AudioManager::class.java)
         val route = manager.getAudioDevicesForAttributes(
             androidx.media3.common.AudioAttributes.DEFAULT.platformAudioAttributes).singleOrNull()
         val jack = route != null && isJackType(route.type)
-        assumeTrue(jack || route?.type == android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)
+        assumeTrue(route != null && !route.isUsbOutput())
         assertEquals(if (jack) route?.id else null, manager.jackRoute()?.id)
-        val expected = if (jack) AudioFormat.ENCODING_PCM_24BIT_PACKED else AudioFormat.ENCODING_PCM_16BIT
-        prepare(24, expected, 96000, localDevice = route?.id)
+        prepare(24, AudioFormat.ENCODING_PCM_24BIT_PACKED, 96000, localDevice = route?.id)
+        prepare(32, AudioFormat.ENCODING_PCM_FLOAT, localDevice = route?.id, mono = true, floating = true)
+        prepare(32, AudioFormat.ENCODING_PCM_32BIT, 44100, localDevice = route?.id)
+        prepare(16, AudioFormat.ENCODING_PCM_16BIT, 44100, localDevice = route?.id)
         if (jack) {
-            prepare(32, AudioFormat.ENCODING_PCM_32BIT, 44100, localDevice = route?.id)
             prepare(32, AudioFormat.ENCODING_PCM_32BIT, 192000, localDevice = route?.id)
         }
     }
@@ -146,6 +147,7 @@ class UsbPrepareTest {
                     assertNull(snapshot.badge())
                 }
                 assertEquals(encoding, snapshot.encoding)
+                assertEquals(if (mono) 1 else 2, snapshot.channels)
                 assertTrue(snapshot.format?.contains("$rate Hz") == true)
                 return
             }

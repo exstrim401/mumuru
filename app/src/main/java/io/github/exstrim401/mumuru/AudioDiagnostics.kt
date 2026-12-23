@@ -119,10 +119,13 @@ internal object AudioDiagnostics {
                     }
                 }.build()
             lateinit var sink: IntegerPcmSink
+            var mixedFailure: OutputMode? = null
             val provider = object : AudioOutputProvider by delegate {
                 override fun getAudioOutput(config: AudioOutputProvider.OutputConfig): AudioTrackAudioOutput {
                     val spec = PcmSpec(config.sampleRate, config.encoding, config.channelMask)
-                    val reason = sink.fallbackReason(config.encoding, usb.status(null))
+                    val mode = usb.status(null)
+                    val reason = sink.fallbackReason(config.encoding,
+                        if (mode == OutputMode.SYSTEM) mixedFailure ?: mode else mode)
                     val requested = if (reason != null) {
                         usb.clear(reason)
                         false
@@ -147,13 +150,12 @@ internal object AudioDiagnostics {
                 .setEnableFloatOutput(enableFloatOutput)
                 .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParams)
                 .setAudioOutputProvider(provider).build()
-            sink = IntegerPcmSink(fallback, open = open@{ format, sessionId, usbOnly ->
+            sink = IntegerPcmSink(fallback, open = open@{ format, sessionId, perfect ->
                 val attributes = fallback.audioAttributes
                 val mask = if (format.channelCount == 1) AudioFormat.CHANNEL_OUT_MONO else AudioFormat.CHANNEL_OUT_STEREO
                 val spec = PcmSpec(format.sampleRate, format.pcmEncoding, mask)
-                val wired = if (usbOnly) null else manager.jackRoute(attributes.platformAudioAttributes)
-                if (wired != null) usb.clear()
-                else if (!usb.configure(attributes.platformAudioAttributes, spec)) return@open null
+                if (perfect && !usb.configure(attributes.platformAudioAttributes, spec)) return@open null
+                val wired = if (perfect) null else manager.jackRoute(attributes.platformAudioAttributes)
                 var accepted = false
                 var failure = OutputMode.TRACK_FAILED
                 try {
@@ -177,9 +179,15 @@ internal object AudioDiagnostics {
                 } catch (_: RuntimeException) {
                     null
                 } finally {
-                    if (!accepted) usb.clear(failure)
+                    if (!accepted) {
+                        if (perfect) usb.clear(failure) else mixedFailure = failure
+                    }
                 }
-            }, clear = { usb.clear() })
+            }, clear = { usb.clear() }, preferPerfect = {
+                mixedFailure = null
+                usb.clear()
+                usb.enabled(fallback.audioAttributes.platformAudioAttributes)
+            })
             return sink
         }
     }
