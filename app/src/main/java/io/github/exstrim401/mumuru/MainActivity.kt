@@ -104,7 +104,17 @@ private fun LibraryScreen(model: MumuruModel, theme: Int, showPlayer: Boolean,
     val queue = remember { PlaybackQueue.get(context) }
     val queued by queue.ids.collectAsStateWithLifecycle()
     var queueOpen by rememberSaveable { mutableStateOf(false) }
-    val tags by model.tags.collectAsStateWithLifecycle(emptyList())
+    val tagRows by model.tags.collectAsStateWithLifecycle(null)
+    val tags = tagRows.orEmpty()
+    val folderRows by model.folders.collectAsStateWithLifecycle(null)
+    val folders = folderRows.orEmpty()
+    var folderId by rememberSaveable { mutableLongStateOf(MAIN_FEED) }
+    var folderAction by rememberSaveable { mutableStateOf<FolderAction?>(null) }
+    LaunchedEffect(folderRows, folderId) {
+        if (folderRows != null && folderId > 0 && folders.none { it.folder.id == folderId }) {
+            folderId = MAIN_FEED
+        }
+    }
     val byEpisode = remember(tags) {
         tags.groupBy { it.episodeId }.mapValues { (_, rows) -> rows.mapTo(hashSetOf()) { it.normalized } }
     }
@@ -244,12 +254,17 @@ private fun LibraryScreen(model: MumuruModel, theme: Int, showPlayer: Boolean,
         libraryFilter = TagFilter()
     }
     fun refresh() = model.sync(feeds.filter { author == null || it.id == author })
-    val section = remember(entries, subscribed, tab, author, scheduled, history, unplayed, offline, order) {
+    val folderFilter = remember(folders, folderId) { FolderFilter(folders, folderId) }
+    val foldersReady = folderRows != null && tagRows != null
+    val section = remember(entries, subscribed, tab, author, scheduled, history, unplayed, offline, order,
+        folderFilter, byEpisode, foldersReady) {
         entries.filter {
             val ep = it.episode
             when {
                 history -> !it.unplayed
-                tab == 0 -> ep.source in subscribed && (author == null || ep.source == author) && (!unplayed || it.unplayed)
+                tab == 0 -> ep.source in subscribed && (!unplayed || it.unplayed) &&
+                    if (author != null) ep.source == author
+                    else foldersReady && folderFilter.matches(byEpisode[ep.id].orEmpty())
                 tab == 1 -> it.favorite && (!offline || it.local != null)
                 tab == 3 -> it.local != null || ep.id in scheduled
                 else -> false
@@ -280,6 +295,7 @@ private fun LibraryScreen(model: MumuruModel, theme: Int, showPlayer: Boolean,
             settings = false
             diagnostics = false
             choosingTags = false
+            folderAction = null
             expanded = true
             consumePlayerRequest()
         }
@@ -357,6 +373,7 @@ private fun LibraryScreen(model: MumuruModel, theme: Int, showPlayer: Boolean,
                     })
                 if (filter.count > 0) ActiveTags(filter, names, ::changeFilter)
                 if (!history && tab == 0) {
+                    if (author == null) FolderBar(folders, folderId, { folderId = it }, { folderAction = it })
                     Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(!unplayed, { unplayed = false }, { Text(stringResource(R.string.all_episodes)) })
                         FilterChip(unplayed, { unplayed = true }, { Text(stringResource(R.string.unplayed)) })
@@ -397,7 +414,8 @@ private fun LibraryScreen(model: MumuruModel, theme: Int, showPlayer: Boolean,
                         else -> R.string.none
                     }), textAlign = TextAlign.Center)
                 }
-            } else lists.SaveableStateProvider(if (history) "history" else "$tab:$author:$unplayed:$offline:${order.name}") {
+            } else lists.SaveableStateProvider(if (history) "history" else
+                "$tab:${author ?: if (tab == 0) folderId else null}:$unplayed:$offline:${order.name}") {
                 val listState = rememberLazyListState()
                 LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     itemsIndexed(visible, key = { _, entry -> entry.episode.id }) { index, entry ->
@@ -405,6 +423,7 @@ private fun LibraryScreen(model: MumuruModel, theme: Int, showPlayer: Boolean,
                             transfers[entry.episode.id], { play(entry, fromFeed = !history && tab == 0) },
                             { model.toggle(entry.episode.id) },
                             { requestDownload(entry.episode) }, { changeFilter(filter.include(searchKey(it))) }, history = history,
+                            addToFolder = { folderAction = FolderAction.AddTag(searchKey(it)) },
                             cancel = { model.downloads.enqueue(entry.episode.id, cancel = true) },
                             retry = { model.downloads.enqueue(entry.episode.id) },
                             remove = { remove = entry },
@@ -431,6 +450,12 @@ private fun LibraryScreen(model: MumuruModel, theme: Int, showPlayer: Boolean,
             }
             }
         }
+    }
+    if (foldersReady) folderAction?.let { action ->
+        val subscribedTags = remember(entries, subscribed, byEpisode) {
+            entries.filter { it.episode.source in subscribed }.map { byEpisode[it.episode.id].orEmpty() }
+        }
+        FolderDialog(model, action, folders, names, subscribedTags) { folderAction = it }
     }
     if (choosingTags) {
         val counts = remember(section, byEpisode) {

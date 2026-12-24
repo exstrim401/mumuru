@@ -137,11 +137,20 @@ interface LibraryDao {
 }
 
 @Database(entities = [Subscription::class, Episode::class, Listening::class, PartialDownload::class,
-    EpisodeSearch::class, EpisodeTag::class], version = 9, exportSchema = false)
+    EpisodeSearch::class, EpisodeTag::class, TagFolder::class, TagFolderTag::class], version = 10, exportSchema = false)
 abstract class Library : RoomDatabase() {
     abstract fun dao(): LibraryDao
+    abstract fun folderDao(): FolderDao
 
     companion object {
+        val addFolders = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""CREATE TABLE TagFolder(id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    name TEXT NOT NULL, sortOrder INTEGER NOT NULL, hideFromFeed INTEGER NOT NULL DEFAULT 1)""")
+                db.execSQL("""CREATE TABLE TagFolderTag(folderId INTEGER NOT NULL, normalizedTag TEXT NOT NULL,
+                    PRIMARY KEY(folderId, normalizedTag), FOREIGN KEY(folderId) REFERENCES TagFolder(id) ON DELETE CASCADE)""")
+            }
+        }
         val addPostUrl = object : Migration(8, 9) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE Episode ADD COLUMN postUrl BLOB")
@@ -203,7 +212,7 @@ abstract class Library : RoomDatabase() {
         fun get(context: Context) = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(context.applicationContext, Library::class.java, "library.db")
                 .addMigrations(addArtwork, addParserVersion, addDownloads, addHistory, addRefresh, addSearch,
-                    addRevisions, addPostUrl)
+                    addRevisions, addPostUrl, addFolders)
                 .build().also { instance = it }
         }
     }

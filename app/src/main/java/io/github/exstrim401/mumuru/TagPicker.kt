@@ -40,17 +40,33 @@ private fun SelectedTag(label: String, remove: () -> Unit) {
     })
 }
 
+internal fun tagKeys(counts: Map<String, Int>, pinned: Set<String>, query: String): List<String> {
+    val term = searchKey(query)
+    return (counts.keys + pinned).filter { term in it }
+        .sortedWith(compareByDescending<String> { it in pinned }
+            .thenByDescending { counts[it] ?: 0 }.thenBy { it })
+}
+
+@Composable
+internal fun TagSearch(query: String, change: (String) -> Unit) {
+    OutlinedTextField(query, change, singleLine = true, modifier = Modifier.fillMaxWidth(),
+        leadingIcon = { Icon(Icons.Rounded.Search, null) },
+        placeholder = { Text(stringResource(R.string.find_tag)) },
+        trailingIcon = {
+            if (query.isNotEmpty()) IconButton({ change("") }) {
+                Icon(Icons.Rounded.Close, stringResource(R.string.close))
+            }
+        })
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun TagPicker(initial: TagFilter, names: Map<String, String>, counts: Map<String, Int>,
                        showFavorites: Boolean, showDownloads: Boolean, close: () -> Unit, apply: (TagFilter) -> Unit) {
     var draft by rememberSaveable { mutableStateOf(initial) }
     var query by rememberSaveable { mutableStateOf("") }
-    val keys = remember(names, counts, initial, query) {
-        val term = searchKey(query)
-        (counts.keys + initial.included + initial.excluded).filter { term in it }
-            .sortedWith(compareByDescending<String> { it in initial.included || it in initial.excluded }
-                .thenByDescending { counts[it] ?: 0 }.thenBy { it })
+    val keys = remember(counts, initial, query) {
+        tagKeys(counts, initial.included + initial.excluded, query)
     }
     ModalBottomSheet(onDismissRequest = close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).imePadding()) {
@@ -59,14 +75,7 @@ internal fun TagPicker(initial: TagFilter, names: Map<String, String>, counts: M
                 TextButton({ draft = TagFilter(); query = "" }) { Text(stringResource(R.string.reset_filters)) }
                 Button({ apply(draft) }) { Text(stringResource(R.string.apply_filters)) }
             }
-            OutlinedTextField(query, { query = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-                leadingIcon = { Icon(Icons.Rounded.Search, null) },
-                placeholder = { Text(stringResource(R.string.find_tag)) },
-                trailingIcon = {
-                    if (query.isNotEmpty()) IconButton({ query = "" }) {
-                        Icon(Icons.Rounded.Close, stringResource(R.string.close))
-                    }
-                })
+            TagSearch(query) { query = it }
             LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(bottom = 24.dp)) {
                 item {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

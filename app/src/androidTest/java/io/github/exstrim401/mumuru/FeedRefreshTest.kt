@@ -93,6 +93,8 @@ class FeedRefreshTest {
             original.dao().initialize(listOf(Listening("id", true, 100)))
             original.close()
             context.openOrCreateDatabase(name, 0, null).use {
+                it.execSQL("DROP TABLE TagFolderTag")
+                it.execSQL("DROP TABLE TagFolder")
                 it.execSQL("ALTER TABLE Episode DROP COLUMN postUrl")
                 it.execSQL("ALTER TABLE Episode DROP COLUMN contentHash")
                 it.execSQL("ALTER TABLE Subscription DROP COLUMN rssHash")
@@ -100,7 +102,7 @@ class FeedRefreshTest {
                 it.version = 7
             }
             val upgraded = Room.databaseBuilder(context, Library::class.java, name)
-                .addMigrations(Library.addRevisions, Library.addPostUrl).build()
+                .addMigrations(Library.addRevisions, Library.addPostUrl, Library.addFolders).build()
             try {
                 val entry = requireNotNull(runBlocking { upgraded.dao().entry("id") })
                 assertTrue(entry.favorite)
@@ -109,6 +111,7 @@ class FeedRefreshTest {
                 assertNull(entry.episode.contentHash)
                 assertNull(entry.episode.postUrl)
                 assertNull(requireNotNull(upgraded.dao().feed("feed")).rssHash)
+                assertTrue(runBlocking { upgraded.folderDao().folders().first() }.isEmpty())
             } finally {
                 upgraded.close()
             }

@@ -8,6 +8,8 @@ import android.widget.Toast
 import androidx.core.net.toUri
 import androidx.core.content.edit
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.foundation.layout.*
@@ -50,7 +52,7 @@ private fun PlayButton(playing: Boolean, enabled: Boolean, play: () -> Unit) {
 @Composable
 fun EpisodeCard(entry: Entry, playing: Boolean, ready: Boolean, transfer: Transfer?,
                 play: () -> Unit, favorite: () -> Unit, download: () -> Unit, filter: (String) -> Unit,
-                history: Boolean, cancel: () -> Unit, retry: () -> Unit, remove: () -> Unit,
+                addToFolder: (String) -> Unit, history: Boolean, cancel: () -> Unit, retry: () -> Unit, remove: () -> Unit,
                 queued: Boolean, current: Boolean, toggleQueue: () -> Unit, onCollapse: () -> Unit) {
     val ep = entry.episode
     val info = remember(ep.title, ep.body) { labels(ep.title, ep.body) }
@@ -73,7 +75,16 @@ fun EpisodeCard(entry: Entry, playing: Boolean, ready: Boolean, transfer: Transf
                 Text(info.title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), maxLines = if (expanded) Int.MAX_VALUE else 2) {
-                info.tags.forEach { tag -> AssistChip({ filter(tag) }, { Text(tag) }) }
+                info.tags.forEach { tag ->
+                    Surface(Modifier.padding(vertical = 8.dp), shape = MaterialTheme.shapes.small,
+                        color = androidx.compose.ui.graphics.Color.Transparent,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+                        Text(tag, Modifier.combinedClickable(onClick = { filter(tag) },
+                            onLongClickLabel = stringResource(R.string.folder_add_tag, tag),
+                            onLongClick = { addToFolder(tag) }).padding(horizontal = 16.dp, vertical = 6.dp),
+                            style = MaterialTheme.typography.labelLarge)
+                    }
+                }
             }
             if (ep.body.isNotBlank()) Text(ep.body, maxLines = if (expanded) Int.MAX_VALUE else 4,
                 overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)

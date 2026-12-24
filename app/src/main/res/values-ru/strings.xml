@@ -1,5 +1,22 @@
 <resources>
     <string name="feed">Лента</string>
+    <string name="all_audio">Все аудио</string>
+    <string name="new_folder">Новая папка</string>
+    <string name="edit_folder">Редактировать папку</string>
+    <string name="manage_folder">Управление папкой «%1$s»</string>
+    <string name="folder_name">Название папки</string>
+    <string name="folder_name_taken">Это название уже занято</string>
+    <string name="hide_from_feed">Скрывать из основной ленты</string>
+    <string name="folder_hint">В папку попадут записи хотя бы с одним из выбранных тегов. Они останутся доступны в разделе «Все аудио».</string>
+    <string name="folder_count">Записей в папке: %1$d</string>
+    <string name="folder_save">Сохранить</string>
+    <string name="folder_create">Создать</string>
+    <string name="folder_left">Переместить влево</string>
+    <string name="folder_right">Переместить вправо</string>
+    <string name="folder_delete">Удалить папку</string>
+    <string name="folder_confirm_delete">Удалить папку «%1$s»? Все записи останутся в библиотеке.</string>
+    <string name="folder_add_tag">Добавить тег «%1$s» в папку</string>
+    <string name="folder_error">Не удалось сохранить изменения папки.</string>
     <string name="filters">Фильтры</string>
     <string name="find_tag">Найти тег</string>
     <string name="include_tag">Включить тег %1$s</string>

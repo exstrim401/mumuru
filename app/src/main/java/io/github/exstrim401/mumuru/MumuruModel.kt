@@ -20,6 +20,7 @@ class MumuruModel(app: Application) : AndroidViewModel(app) {
     val feeds = db.dao().feeds()
     val entries = db.dao().entries()
     val tags = db.dao().tags()
+    val folders = db.folderDao().folders()
     fun search(expression: String) = db.dao().search(expression)
     val busy = MutableStateFlow(false)
     val downloads = Downloads(app)
@@ -52,6 +53,23 @@ class MumuruModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun toggle(id: String) = viewModelScope.launch { db.dao().toggle(id) }
+
+    fun saveFolder(id: Long, name: String, hide: Boolean, tags: Set<String>) =
+        changeFolders { save(id, name, hide, tags) }
+
+    fun addFolderTag(id: Long, tag: String) = changeFolders { addTags(listOf(TagFolderTag(id, tag))) }
+
+    fun moveFolder(id: Long, delta: Int) = changeFolders { move(id, delta) }
+
+    fun deleteFolder(id: Long) = changeFolders { delete(id) }
+
+    private fun changeFolders(change: FolderDao.() -> Unit) = viewModelScope.launch(Dispatchers.IO) {
+        try {
+            db.folderDao().change()
+        } catch (_: android.database.SQLException) {
+            error.value = R.string.folder_error
+        }
+    }
 
     fun sync(addresses: List<Subscription>, add: String? = null, automatic: Boolean = false) {
         if (!busy.compareAndSet(false, true)) return
