@@ -5,7 +5,7 @@ import androidx.room.Fts4
 import androidx.room.Index
 import java.io.Serializable
 
-const val SEARCH_VERSION = 1
+const val SEARCH_VERSION = 2
 
 @Fts4(tokenizer = "unicode61", notIndexed = ["episodeId", "revision", "displayTitle"])
 @Entity

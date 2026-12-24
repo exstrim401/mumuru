@@ -67,6 +67,20 @@ class RssTest {
         }
     }
 
+    @Test fun moreTagsAndWriterTagsMergeWithExistingTags() {
+        val body = """
+            Tags: Rain
+            More tags: Soft-Spoken | Sleep Aid
+            More tags by writer:
+            [rain] [Bedtime] [Soft spoken]
+            Credits: One, Two
+        """.trimIndent()
+        assertEquals(listOf("Rain", "Soft-Spoken", "Sleep Aid", "Bedtime"), labels("", body).tags)
+        for (header in listOf("Tags by writer:", "MORE TAGS BY WRITER:")) {
+            assertEquals(listOf("Quiet", "Ocean"), labels("", "$header Quiet, Ocean").tags)
+        }
+    }
+
     @Test fun inlineTagsAndBoundaries() {
         assertEquals(listOf("F4M", "quiet", "rain", "night"),
             labels("[F4M] Title", "Intro!Tags: F4M, quiet | rain\n\n#night #rain").tags)

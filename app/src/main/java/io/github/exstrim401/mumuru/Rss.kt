@@ -134,7 +134,9 @@ fun parseRss(xml: String, feedUrl: String? = null): Feed {
 
 data class Labels(val title: String, val tags: List<String>, val markers: List<String>)
 private val bracket = Regex("""\[([^]\n]+)]""")
-private val tagHeader = Regex("""(?i)(?<![\p{L}\p{N}_])(?:tags|triggers)[\p{Zs}\t]*[:：]""")
+private val tagHeader = Regex(
+    """(?i)(?<![\p{L}\p{N}_])(?:tags(?:\s+by\s+writer)?|triggers)[\p{Zs}\t]*[:：]"""
+)
 private val fieldHeader = Regex("""^[\p{L}][\p{L} \-]{0,30}[:：]""")
 private val adjacentBrackets = Regex("""\]\s*\[""")
 private val hashtag = Regex("""(?<!\S)#([\p{L}][\p{L}\p{N}_-]*)""")
