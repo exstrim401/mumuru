@@ -300,33 +300,11 @@ private fun LibraryScreen(model: MumuruModel, theme: Int, showPlayer: Boolean,
             consumePlayerRequest()
         }
     }
+    val header = remember(tab, history, author, folderId, filter, query, visible.isEmpty()) {
+        TopAppBarState(0f, 0f, 0f)
+    }
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
-        topBar = {
-            TopAppBar(navigationIcon = {
-                if (history) IconButton({ history = false }) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.back))
-                }
-            }, title = {
-                Text(if (history) stringResource(R.string.history)
-                    else feeds.find { it.id == author }?.title ?: stringResource(tabs[tab].first),
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }, actions = {
-                QueueButton(queued.size) { queueOpen = true }
-                if (!history && author != null) IconButton({ author = null }) {
-                    Icon(Icons.Rounded.Close, stringResource(R.string.close))
-                }
-                if (!history) IconButton({ historyQuery = ""; historyFilter = TagFilter(); history = true }) {
-                    Icon(Icons.Rounded.History, stringResource(R.string.history))
-                }
-                if (!history && feeds.isNotEmpty()) IconButton(::refresh, enabled = !busy) {
-                    Icon(Icons.Rounded.Refresh, stringResource(R.string.refresh))
-                }
-                IconButton({ settings = true }) {
-                    Icon(Icons.Rounded.Settings, stringResource(R.string.settings))
-                }
-            })
-        },
         bottomBar = {
             Column {
                 if (active != null && player != null) {
@@ -352,42 +330,69 @@ private fun LibraryScreen(model: MumuruModel, theme: Int, showPlayer: Boolean,
         }
     ) { padding ->
         Column(Modifier.padding(padding)) {
-            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-            if ((history || tab != 2) && entries.isNotEmpty()) {
-                OutlinedTextField(query, ::changeQuery, singleLine = true,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
-                    shape = MaterialTheme.shapes.extraLarge,
-                    placeholder = { Text(stringResource(R.string.search), maxLines = 1) },
-                    leadingIcon = { Icon(Icons.Rounded.Search, null) },
-                    trailingIcon = {
-                        Row {
-                            if (query.isNotEmpty()) IconButton({ changeQuery("") }) {
-                                Icon(Icons.Rounded.Close, stringResource(R.string.close))
-                            }
-                            IconButton({ choosingTags = true }) {
-                                Icon(Icons.Rounded.Tune, stringResource(R.string.filters),
-                                    tint = if (filter.count > 0) MaterialTheme.colorScheme.primary
-                                        else MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
-                    })
-                if (filter.count > 0) ActiveTags(filter, names, ::changeFilter)
-                if (!history && tab == 0) {
-                    if (author == null) FolderBar(folders, folderId, { folderId = it }, { folderAction = it })
-                    Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(!unplayed, { unplayed = false }, { Text(stringResource(R.string.all_episodes)) })
-                        FilterChip(unplayed, { unplayed = true }, { Text(stringResource(R.string.unplayed)) })
+            LibraryHeader(header) {
+                TopAppBar(windowInsets = WindowInsets(0), navigationIcon = {
+                    if (history) IconButton({ history = false }) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.back))
                     }
+                }, title = {
+                    Text(if (history) stringResource(R.string.history)
+                        else feeds.find { it.id == author }?.title ?: stringResource(tabs[tab].first),
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }, actions = {
+                    QueueButton(queued.size) { queueOpen = true }
+                    if (!history && author != null) IconButton({ author = null }) {
+                        Icon(Icons.Rounded.Close, stringResource(R.string.close))
+                    }
+                    if (!history) IconButton({ historyQuery = ""; historyFilter = TagFilter(); history = true }) {
+                        Icon(Icons.Rounded.History, stringResource(R.string.history))
+                    }
+                    if (!history && feeds.isNotEmpty()) IconButton(::refresh, enabled = !busy) {
+                        Icon(Icons.Rounded.Refresh, stringResource(R.string.refresh))
+                    }
+                    IconButton({ settings = true }) {
+                        Icon(Icons.Rounded.Settings, stringResource(R.string.settings))
+                    }
+                })
+                if ((history || tab != 2) && entries.isNotEmpty()) {
+                    OutlinedTextField(query, ::changeQuery, singleLine = true,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                        shape = MaterialTheme.shapes.extraLarge,
+                        placeholder = { Text(stringResource(R.string.search), maxLines = 1) },
+                        leadingIcon = { Icon(Icons.Rounded.Search, null) },
+                        trailingIcon = {
+                            Row {
+                                if (query.isNotEmpty()) IconButton({ changeQuery("") }) {
+                                    Icon(Icons.Rounded.Close, stringResource(R.string.close))
+                                }
+                                IconButton({ choosingTags = true }) {
+                                    Icon(Icons.Rounded.Tune, stringResource(R.string.filters),
+                                        tint = if (filter.count > 0) MaterialTheme.colorScheme.primary
+                                            else MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        })
+                    if (filter.count > 0) ActiveTags(filter, names, ::changeFilter)
+                    if (!history && tab == 0) {
+                        if (author == null) FolderBar(folders, folderId, { folderId = it }, { folderAction = it })
+                        Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(!unplayed, { unplayed = false }, { Text(stringResource(R.string.all_episodes)) })
+                            FilterChip(unplayed, { unplayed = true }, { Text(stringResource(R.string.unplayed)) })
+                        }
+                    }
+                    if (!history && tab == 1) FavoriteControls(order, offline, {
+                        order = it
+                        prefs.edit { putString("order", it.name) }
+                    }, { offline = it })
                 }
-                if (!history && tab == 1) FavoriteControls(order, offline, {
-                    order = it
-                    prefs.edit { putString("order", it.name) }
-                }, { offline = it })
             }
+            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             val canPull = !history && (tab == 0 || tab == 2) && feeds.isNotEmpty()
             RefreshArea(canPull, busy, ::refresh, Modifier.weight(1f).fillMaxWidth()) {
             if (!history && tab == 2 && feeds.isNotEmpty()) {
-                LazyColumn(contentPadding = PaddingValues(bottom = 96.dp)) {
+                val listState = rememberLazyListState()
+                LazyColumn(Modifier.libraryScroll(header, listState), state = listState,
+                    contentPadding = PaddingValues(bottom = 96.dp)) {
                     items(feeds, key = { it.id }) { feed ->
                         SubscriptionRow(feed, busy, open = { openFeed(feed.id) },
                             refresh = { model.sync(listOf(feed)) }, unsubscribe = { model.unsubscribe(feed.id) })
@@ -417,7 +422,8 @@ private fun LibraryScreen(model: MumuruModel, theme: Int, showPlayer: Boolean,
             } else lists.SaveableStateProvider(if (history) "history" else
                 "$tab:${author ?: if (tab == 0) folderId else null}:$unplayed:$offline:${order.name}") {
                 val listState = rememberLazyListState()
-                LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                LazyColumn(Modifier.fillMaxSize().libraryScroll(header, listState), state = listState,
+                    contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     itemsIndexed(visible, key = { _, entry -> entry.episode.id }) { index, entry ->
                         EpisodeCard(entry, current == entry.episode.id && playing, player != null,
                             transfers[entry.episode.id], { play(entry, fromFeed = !history && tab == 0) },
